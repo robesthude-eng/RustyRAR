@@ -332,7 +332,7 @@ fn header_name(header: &sys::HeaderDataEx) -> String {
             .filename_w
             .iter()
             .take_while(|c| **c != 0)
-            .map(|c| *c as u16)
+            .copied()
             .collect();
         String::from_utf16_lossy(&raw)
     }
