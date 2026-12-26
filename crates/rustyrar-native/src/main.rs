@@ -397,6 +397,8 @@ struct RustyRarApp {
     selected: std::collections::BTreeSet<String>,
     /// Row where a Shift+click range starts.
     select_anchor: Option<String>,
+    drag_out_active: bool,
+    drag_out_start: Option<egui::Pos2>,
     last_error: Option<String>,
     toast: Option<String>,
 
@@ -487,6 +489,8 @@ impl RustyRarApp {
             filter: String::new(),
             selected: std::collections::BTreeSet::new(),
             select_anchor: None,
+            drag_out_active: false,
+            drag_out_start: None,
             last_error: None,
             toast: None,
             show_create: false,
@@ -1925,6 +1929,11 @@ impl RustyRarApp {
                                         );
                                     }
                                 }
+                                // Drag-out: start tracking when dragging a selected row
+                                if is_sel && resp.drag_started() {
+                                    self.drag_out_active = true;
+                                    self.drag_out_start = resp.interact_pointer_pos();
+                                }
                                 if row.is_dir && resp.double_clicked() {
                                     navigate_to = Some(row.full_path.clone());
                                 }
@@ -1968,6 +1977,34 @@ impl RustyRarApp {
                     self.current_dir = next_dir;
                     self.selected.clear();
                     self.select_anchor = None;
+                }
+
+                // Drag-out: if drag ended outside the window, extract to a folder
+                if self.drag_out_active {
+                    let pointer_down = ctx.input(|i| i.pointer.any_down());
+                    if !pointer_down {
+                        let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
+                        let window_rect = ctx.screen_rect();
+                        let outside = pointer_pos.map(|p| !window_rect.contains(p)).unwrap_or(true);
+                        if outside && !self.selected.is_empty() {
+                            if let Some(l) = self.listing.clone() {
+                                if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Extract dropped files to") {
+                                    let sel = self.selection_for_extract();
+                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel, true);
+                                    self.toast = Some(i18n::tr(self.language, "Extracting dropped files...").to_owned());
+                                }
+                            }
+                        }
+                        self.drag_out_active = false;
+                        self.drag_out_start = None;
+                    } else if let Some(start) = self.drag_out_start {
+                        // Show drag cursor while dragging
+                        if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                            if start.distance(pos) > 8.0 {
+                                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                            }
+                        }
+                    }
                 }
             } else {
                 ui.vertical_centered(|ui| {
