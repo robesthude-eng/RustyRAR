@@ -802,16 +802,16 @@ export function SettingsDialog({
             <div className="flex flex-col gap-0.5">
               <span className="font-medium text-foreground">{t("About RustyRAR")}</span>
               <span className="text-[var(--rr-text-subtle)]">
-                Version {appVersion}, fork by robesthude-eng
+                Version {appVersion}
               </span>
             </div>
             <a
-              href="https://github.com/robesthude-eng/rustyrar-rar-create"
+              href="https://github.com/robesthude-eng/RustyRAR"
               target="_blank"
               rel="noreferrer"
               className="font-medium text-[var(--rr-signal)] hover:underline"
             >
-              github.com/robesthude-eng/rustyrar-rar-create
+              github.com/robesthude-eng/RustyRAR
             </a>
           </div>
         </FieldGroup>
