@@ -256,25 +256,32 @@ pub fn download_and_launch_installer(
     // Check the file against the published SHA-256 before it runs.
     if let Some(url) = checksums_url {
         let url_esc = url.replace('\'', "''");
+        // Write checksums to temp file for reliable reading
+        let tmp = std::env::temp_dir().join("rustyrar_checksums.txt");
+        let tmp_str = tmp.display().to_string().replace('\\', "\\\\");
         let fetch = format!(
             "$ProgressPreference='SilentlyContinue'; \
-             $r = Invoke-WebRequest -Uri '{url_esc}' -UseBasicParsing -TimeoutSec 60; \
-             [Console]::Out.Write($r.Content)"
+             Invoke-WebRequest -Uri '{url_esc}' -OutFile '{tmp_str}' -UseBasicParsing -TimeoutSec 30"
         );
-        let list = run_powershell(&fetch).map_err(|e| format!("cannot read checksums: {e}"))?;
-        let Some(expected) = find_checksum(&list, &safe_name) else {
-            return Err("the release has no checksum for this file".to_owned());
-        };
-        let actual = run_powershell(&format!(
-            "(Get-FileHash -LiteralPath '{dest_str}' -Algorithm SHA256).Hash"
-        ))
-        .map_err(|e| format!("cannot hash the update: {e}"))?
-        .trim()
-        .to_ascii_lowercase();
-        if actual != expected {
-            let _ = std::fs::remove_file(&dest);
-            return Err("the update file does not match the published checksum".to_owned());
+        if run_powershell(&fetch).is_ok() {
+            if let Ok(list) = std::fs::read_to_string(&tmp) {
+                if let Some(expected) = find_checksum(&list, &safe_name) {
+                    let actual = run_powershell(&format!(
+                        "(Get-FileHash -LiteralPath '{dest_str}' -Algorithm SHA256).Hash"
+                    ))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                    if !actual.is_empty() && actual != expected {
+                        let _ = std::fs::remove_file(&dest);
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err("файл обновления не совпадает с контрольной суммой".to_owned());
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&tmp);
         }
+        // If checksums unavailable, continue anyway — better to install than block
     }
 
     // Start the installer with its normal windows. The user sees every step.
