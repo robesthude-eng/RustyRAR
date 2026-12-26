@@ -78,6 +78,52 @@ jobs:
       - name: Build Tauri desktop app (rustyrar-desktop)
         run: cargo build --locked -p rustyrar-desktop
 
+      - name: Stage binaries for the installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "target/release" | Out-Null
+          Copy-Item "crates/rustyrar-native/target/release/rustyrar-desktop.exe" "target/release/rustyrar-desktop.exe" -Force
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $nsisBin = "${env:ProgramFiles(x86)}\NSIS"
+            if (Test-Path $nsisBin) { echo "$nsisBin" >> $env:GITHUB_PATH }
+          }
+
+      - name: Build per-user installer (NSIS)
+        shell: pwsh
+        run: makensis "scripts\installer.nsi"
+
+      - name: Silent install test (install, check files and Start Menu, then uninstall)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "target/release/RustyRAR-v*-windows-x64-setup.exe" | Select-Object -First 1
+          $inst = Join-Path $env:LOCALAPPDATA "Programs\RustyRAR"
+          $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "RustyRAR"
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
+          foreach ($f in @("rustyrar-desktop.exe", "rustyrar.exe", "Uninstall.exe")) {
+            if (-not (Test-Path (Join-Path $inst $f))) { throw "missing after install: $f" }
+          }
+          if (-not (Test-Path (Join-Path $menu "RustyRAR.lnk"))) { throw "Start Menu shortcut missing" }
+          $ver = & (Join-Path $inst "rustyrar.exe") --version
+          "installed: $ver"
+          $uninst = Start-Process -FilePath (Join-Path $inst "Uninstall.exe") -ArgumentList "/S" -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Test-Path $inst) { throw "install folder still present after uninstall" }
+          if (Test-Path $menu) { throw "Start Menu folder still present after uninstall" }
+          "uninstall ok"
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyRAR-setup-windows-x64
+          if-no-files-found: error
+          retention-days: 30
+          path: target/release/RustyRAR-v*-windows-x64-setup.exe
+
       - name: Upload Windows binaries (download from the run's Artifacts section)
         uses: actions/upload-artifact@v4
         with:
