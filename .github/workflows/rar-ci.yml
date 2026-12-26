@@ -62,8 +62,10 @@ jobs:
       - name: Clippy on Windows (warnings are errors)
         run: cargo clippy --locked -p rustyrar-core -p rustyrar-cli --all-targets -- -D warnings
 
-      - name: Build rustyrar-native (eframe GUI)
-        run: cargo build --locked --manifest-path crates/rustyrar-native/Cargo.toml
+      - name: Build release binaries (CLI and native GUI)
+        run: |
+          cargo build --locked --release -p rustyrar-cli
+          cargo build --locked --release --manifest-path crates/rustyrar-native/Cargo.toml
 
       - name: Install desktop frontend dependencies
         working-directory: desktop
@@ -75,3 +77,13 @@ jobs:
 
       - name: Build Tauri desktop app (rustyrar-desktop)
         run: cargo build --locked -p rustyrar-desktop
+
+      - name: Upload Windows binaries (download from the run's Artifacts section)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustyrar-windows-x64
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            target/release/rustyrar.exe
+            crates/rustyrar-native/target/release/rustyrar-desktop.exe
