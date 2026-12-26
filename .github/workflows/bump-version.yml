@@ -54,11 +54,15 @@ jobs:
           # Optional: installer.nsi default (overridden at build time, but keep in sync)
           sed -i "s/!define APP_VERSION \"$CURRENT\"/!define APP_VERSION \"$NEW_VERSION\"/" scripts/installer.nsi || true
 
-          # Update package versions recorded in lockfiles (required for --locked)
-          sed -i "s/version = \"$CURRENT\"/version = \"$NEW_VERSION\"/g" Cargo.lock || true
-          if [ -f crates/rustyrar-native/Cargo.lock ]; then
-            sed -i "s/version = \"$CURRENT\"/version = \"$NEW_VERSION\"/g" crates/rustyrar-native/Cargo.lock || true
-          fi
+          # Update only our own package versions in lockfiles (do NOT touch transitive deps)
+          update_lock() {
+            local file="$1"
+            [ -f "$file" ] || return 0
+            # Only rewrite the version line that immediately follows a rustyrar-* package name
+            sed -i "/name = \"rustyrar-/,/version = / s/version = \"$CURRENT\"/version = \"$NEW_VERSION\"/" "$file" || true
+          }
+          update_lock Cargo.lock
+          update_lock crates/rustyrar-native/Cargo.lock
 
           # Show diff
           git diff --stat
