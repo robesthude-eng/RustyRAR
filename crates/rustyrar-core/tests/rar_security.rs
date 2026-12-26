@@ -115,6 +115,8 @@ fn extract_rejects_dotdot_hidden_in_nested_name() {
     assert!(!tmp.path().join("escaped2.txt").exists());
 }
 
+/// Symlink creation needs extra rights on Windows, so this test is compiled on Unix only.
+#[cfg(unix)]
 #[test]
 fn creation_does_not_follow_symlink_out_of_the_input_folder() {
     let tmp = TempDir::new().unwrap();
@@ -124,10 +126,7 @@ fn creation_does_not_follow_symlink_out_of_the_input_folder() {
     let project = tmp.path().join("project");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("ok.txt"), "inside").unwrap();
-    #[cfg(unix)]
     std::os::unix::fs::symlink(&secret, project.join("link.txt")).unwrap();
-    #[cfg(not(unix))]
-    return; // symlink creation needs extra privileges on Windows; covered on the Linux job
 
     let archive = tmp.path().join("out.rar");
     let opts = CreateOptions {
