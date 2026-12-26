@@ -1,14 +1,14 @@
 const INSTALL_TABS = {
   installer: {
-    cmd: 'Download RustyRAR-setup-windows-x64 from the latest run: https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml',
-    hint: 'Per-user installer, no admin needed. Artifacts need a GitHub login and expire after 30 days. Open the <a id="direct-installer" href="https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml">RAR CI workflow</a>.',
+    cmd: 'Download RustyRAR-setup-windows-x64 from the latest run: https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml',
+    hint: 'Per-user installer, no admin needed. Artifacts need a GitHub login and expire after 30 days. Open the <a id="direct-installer" href="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml">RAR CI workflow</a>.',
   },
   cli: {
-    cmd: 'Download rustyrar-windows-x64 from the latest run: https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml',
+    cmd: 'Download rustyrar-windows-x64 from the latest run: https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml',
     hint: 'Standalone terminal tool (rustyrar.exe). See <a href="#cli">CLI examples below</a>.',
   },
   source: {
-    cmd: "git clone https://github.com/robesthude-eng/rustyrar-rar-create.git && cd rustyrar-rar-create/desktop && npm ci && npm run build && cd .. && cargo build --release -p rustyrar-cli",
+    cmd: "git clone https://github.com/robesthude-eng/RustyRAR.git && cd RustyRAR/desktop && npm ci && npm run build && cd .. && cargo build --release -p rustyrar-cli",
     hint: "Requires Rust stable, Node.js 20, and Windows 10/11 with MSVC build tools. Run <code>cargo test --workspace</code> to verify.",
   },
 };
@@ -49,7 +49,7 @@ copyBtn.addEventListener("click", async () => {
 });
 
 // Gently hydrate latest release version & GitHub stars (falls back silently when offline)
-fetch("https://api.github.com/repos/robesthude-eng/rustyrar-rar-create")
+fetch("https://api.github.com/repos/robesthude-eng/RustyRAR")
   .then((r) => (r.ok ? r.json() : null))
   .then((repo) => {
     if (!repo || typeof repo.stargazers_count !== "number") return;
@@ -61,7 +61,7 @@ fetch("https://api.github.com/repos/robesthude-eng/rustyrar-rar-create")
   })
   .catch(() => {});
 
-fetch("https://api.github.com/repos/robesthude-eng/rustyrar-rar-create/releases/latest")
+fetch("https://api.github.com/repos/robesthude-eng/RustyRAR/releases/latest")
   .then((r) => (r.ok ? r.json() : null))
   .then((rel) => {
     if (!rel || !rel.tag_name) return;
