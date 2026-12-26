@@ -1355,7 +1355,7 @@ impl RustyRarApp {
         };
         ui.painter().rect(rect, Rounding::same(4.0), bg, stroke);
         if let Some(tex) = icon {
-            let icon_size = 22.0;
+            let icon_size = 26.0;
             let icon_rect = egui::Rect::from_center_size(
                 rect.center_top() + Vec2::new(0.0, 20.0),
                 Vec2::splat(icon_size),
@@ -1978,7 +1978,7 @@ impl RustyRarApp {
                     ui.heading(RichText::new(i18n::tr(self.language, "Drop an archive here to open")).size(22.0).strong());
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new(i18n::tr(self.language, "Supports ZIP, RAR (extract), 7Z, TAR, TAR.GZ, TAR.ZST, GZ, and ZST"))
+                        RichText::new(i18n::tr(self.language, "Supports ZIP, RAR, 7Z, TAR, TAR.GZ, TAR.ZST, GZ, and ZST"))
                             .weak(),
                     );
                     ui.add_space(18.0);
