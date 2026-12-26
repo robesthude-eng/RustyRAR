@@ -26,7 +26,18 @@ use std::thread;
 const APP_TITLE: &str = "RustyRAR";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const GITHUB_URL: &str = "https://github.com/robesthude-eng/RustyRAR";
-const ACCENT: Color32 = Color32::from_rgb(234, 113, 40);
+const DEFAULT_ACCENT: Color32 = Color32::from_rgb(154, 52, 18); // Vault Copper
+
+const ACCENT_PALETTE: &[(Color32, &str)] = &[
+    (Color32::from_rgb(154, 52, 18), "Copper"),
+    (Color32::from_rgb(37, 99, 235), "Blue"),
+    (Color32::from_rgb(22, 163, 74), "Green"),
+    (Color32::from_rgb(124, 58, 237), "Purple"),
+    (Color32::from_rgb(13, 148, 136), "Teal"),
+    (Color32::from_rgb(217, 119, 6), "Amber"),
+    (Color32::from_rgb(225, 29, 72), "Rose"),
+    (Color32::from_rgb(71, 85, 105), "Slate"),
+];
 
 fn fmt_bytes(b: u64) -> String {
     const KB: f64 = 1024.0;
@@ -364,6 +375,7 @@ fn password_issue(err: &str) -> Option<bool> {
 struct RustyRarApp {
     theme: ThemeMode,
     language: Language,
+    accent: Color32,
     mode: LaunchMode,
     logo_tex: Option<egui::TextureHandle>,
 
@@ -434,6 +446,7 @@ impl RustyRarApp {
         let mut app = Self {
             theme: Self::load_theme(),
             language: Self::load_language(),
+            accent: Self::load_accent(),
             mode: mode.clone(),
             logo_tex,
             listing: None,
@@ -537,10 +550,11 @@ impl RustyRarApp {
             visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(26, 27, 32);
             visuals.widgets.inactive.bg_fill = Color32::from_rgb(36, 37, 44);
             visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 50, 58);
-            visuals.widgets.active.bg_fill = ACCENT;
+            visuals.widgets.active.bg_fill = self.accent;
         }
-        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(234, 113, 40, 80);
-        visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+        let [r, g, b, _] = self.accent.to_array();
+        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(r, g, b, 80);
+        visuals.selection.stroke = Stroke::new(1.0_f32, self.accent);
         ctx.set_visuals(visuals);
     }
 
@@ -614,7 +628,7 @@ impl RustyRarApp {
         let mut cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
         ui.horizontal(|ui| {
             let ok = egui::Button::new(RichText::new(i18n::tr(lang, "OK")).color(Color32::WHITE))
-                .fill(ACCENT);
+                .fill(DEFAULT_ACCENT);
             submit |= ui.add(ok).clicked();
             cancel |= ui.button(i18n::tr(lang, "Cancel")).clicked();
         });
@@ -814,6 +828,24 @@ impl RustyRarApp {
             ThemeMode::Light => "light",
         };
         Self::save_setting("theme", serde_json::json!(code));
+    }
+
+    fn load_accent() -> Color32 {
+        let s = Self::load_settings();
+        if let (Some(r), Some(g), Some(b)) = (
+            s.get("accent_r").and_then(|v| v.as_u64()),
+            s.get("accent_g").and_then(|v| v.as_u64()),
+            s.get("accent_b").and_then(|v| v.as_u64()),
+        ) {
+            return Color32::from_rgb(r as u8, g as u8, b as u8);
+        }
+        DEFAULT_ACCENT
+    }
+
+    fn save_accent(c: Color32) {
+        Self::save_setting("accent_r", serde_json::json!(c.r()));
+        Self::save_setting("accent_g", serde_json::json!(c.g()));
+        Self::save_setting("accent_b", serde_json::json!(c.b()));
     }
 
     fn start_create_direct(
@@ -1159,7 +1191,7 @@ impl RustyRarApp {
                 ui.add(
                     egui::ProgressBar::new(if done && !had_error { 1.0 } else { frac })
                         .desired_width(420.0)
-                        .fill(ACCENT),
+                        .fill(self.accent),
                 );
                 ui.label(RichText::new(format!("{:.0}%", frac * 100.0)).monospace());
                 if busy {
@@ -1273,7 +1305,7 @@ impl RustyRarApp {
             Color32::TRANSPARENT
         };
         let stroke = if enabled && resp.hovered() {
-            Stroke::new(1.0_f32, ACCENT)
+            Stroke::new(1.0_f32, glyph_color)
         } else {
             Stroke::NONE
         };
@@ -1378,37 +1410,11 @@ impl RustyRarApp {
                             self.selected.clear();
                             self.select_anchor = None;
                         }
-                    });
-                    ui.menu_button(i18n::tr(self.language, "Options"), |ui| {
+                        ui.separator();
                         if ui.button(i18n::tr(self.language, "Settings...")).clicked() {
                             ui.close_menu();
                             self.show_settings = true;
                         }
-                        ui.separator();
-                        if ui.selectable_label(self.theme == ThemeMode::Light, i18n::tr(self.language, "Light Theme (Classic WinRAR)")).clicked() {
-                            self.theme = ThemeMode::Light;
-                            Self::save_theme(self.theme);
-                            ui.close_menu();
-                        }
-                        if ui.selectable_label(self.theme == ThemeMode::Dark, i18n::tr(self.language, "Dark Theme")).clicked() {
-                            self.theme = ThemeMode::Dark;
-                            Self::save_theme(self.theme);
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        ui.menu_button(i18n::tr(self.language, "Language:"), |ui| {
-                            for lang in i18n::Language::ALL {
-                                if ui
-                                    .selectable_label(self.language == lang, lang.label())
-                                    .clicked()
-                                {
-                                    self.language = lang;
-                                    Self::save_language(lang);
-                                    Self::relabel_context_menu(self);
-                                    ui.close_menu();
-                                }
-                            }
-                        });
                     });
                     ui.menu_button(i18n::tr(self.language, "Help"), |ui| {
                         if ui.button(i18n::tr(self.language, "GitHub Repository")).clicked() {
@@ -1430,7 +1436,7 @@ impl RustyRarApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Add"), "➕", ACCENT, !busy) {
+                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Add"), "➕", self.accent, !busy) {
                         self.show_create = true;
                     }
                     if Self::toolbar_btn(ui, i18n::tr(self.language, "Open"), "📂", Color32::from_rgb(234, 179, 8), !busy) {
@@ -1475,9 +1481,6 @@ impl RustyRarApp {
                     if Self::toolbar_btn(ui, i18n::tr(self.language, "Find"), "🔍", Color32::from_rgb(96, 165, 250), has_listing) {
                         // Focus stays on filter box in address bar
                         self.toast = Some(i18n::tr(self.language, "Type in the Filter box on the right to search entries.").to_owned());
-                    }
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Info"), "ℹ", Color32::from_rgb(56, 189, 248), true) {
-                        self.show_settings = true;
                     }
                     #[cfg(not(windows))]
                     let set_lbl = i18n::tr(self.language, "Settings");
@@ -1608,7 +1611,7 @@ impl RustyRarApp {
                             (s.progress_pct, s.current_file.clone())
                         };
                         let frac = (pct / 100.0).clamp(0.0, 1.0);
-                        ui.add(egui::ProgressBar::new(frac).desired_width(220.0).fill(ACCENT));
+                        ui.add(egui::ProgressBar::new(frac).desired_width(220.0).fill(self.accent));
                         ui.label(RichText::new(format!("{:.0}%", frac * 100.0)).monospace());
                         ui.label(cur_file);
                         if ui.button(i18n::tr(self.language, "Cancel")).clicked() {
@@ -2068,7 +2071,7 @@ impl RustyRarApp {
                         .add_enabled(
                             can_go,
                             egui::Button::new(RichText::new(i18n::tr(self.language, "Create Archive")).color(Color32::WHITE))
-                                .fill(ACCENT),
+                                .fill(self.accent),
                         )
                         .clicked()
                     {
@@ -2124,6 +2127,25 @@ impl RustyRarApp {
                     if self.theme != theme_before {
                         Self::save_theme(self.theme);
                     }
+                    ui.add_space(6.0);
+                    ui.label(i18n::tr(self.language, "Accent color:"));
+                    ui.horizontal_wrapped(|ui| {
+                        for (color, name) in ACCENT_PALETTE {
+                            let selected = self.accent == *color;
+                            let btn = egui::Button::new("  ")
+                                .fill(*color)
+                                .min_size(Vec2::splat(28.0))
+                                .stroke(if selected {
+                                    Stroke::new(2.0, Color32::WHITE)
+                                } else {
+                                    Stroke::NONE
+                                });
+                            if ui.add(btn).on_hover_text(*name).clicked() {
+                                self.accent = *color;
+                                Self::save_accent(self.accent);
+                            }
+                        }
+                    });
                     ui.horizontal(|ui| {
                         ui.label(i18n::tr(self.language, "Language:"));
                         let mut chosen = self.language;
@@ -2177,7 +2199,7 @@ impl RustyRarApp {
                                         "New version v{} available!",
                                         &[&info.latest_version],
                                     ))
-                                        .color(ACCENT)
+                                        .color(self.accent)
                                         .strong(),
                                 );
                                 if let (Some(url), Some(name)) = (info.installer_url, info.installer_name) {
