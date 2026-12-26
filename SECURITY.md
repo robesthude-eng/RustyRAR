@@ -123,7 +123,7 @@ If your antivirus blocks RustyRAR, do this:
 
 This policy covers the RustyRAR repository at https://github.com/robesthude-eng/rustyrar-rar-create and all crates under the `crates/` directory, the Tauri desktop application under `desktop/`, the CLI under `crates/rustyrar-cli/`, and native bindings under `crates/rustyrar-native/`.
 
-It does **not** cover third-party websites, the GitHub Pages site (if deployed for this fork), or third-party dependencies (e.g., Tauri, Vite, 7-Zip bindings). Vulnerabilities in dependencies should be reported to their respective maintainers.
+It does **not** cover third-party websites, the GitHub Pages site, or third-party dependencies (e.g., Tauri, Vite, 7-Zip bindings). Vulnerabilities in dependencies should be reported to their respective maintainers.
 
 ---
 
@@ -135,8 +135,8 @@ We credit security researchers who responsibly disclose vulnerabilities. If you 
 
 ## License
 
-RustyRAR is licensed under the MIT License (Copyright 2026 Sujalx7). See `LICENSE` for details.
+RustyRAR is licensed under the MIT License (Copyright 2026 VASILIEV GRIGORY). See `LICENSE` for details.
 
 ---
 
-*Maintained by robesthude-eng (@robesthude-eng). Original project by Sujalx7 (@Sujalx77).*
+*Maintained by robesthude-eng (@robesthude-eng).*
