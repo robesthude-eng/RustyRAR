@@ -1,6 +1,6 @@
 # Contributing to RustyRAR
 
-Thank you for your interest in contributing to **RustyRAR**! RustyRAR is a fast, memory-safe, multi-threaded desktop archive manager built in Rust and Tauri v2, maintained by [robesthude-eng](https://github.com/robesthude-eng) (fork of [Sujalx77/Rustyrar](https://github.com/Sujalx77/Rustyrar)).
+Thank you for your interest in contributing to **RustyRAR**! RustyRAR is a fast, memory-safe, multi-threaded desktop archive manager built in Rust and Tauri v2, maintained by [robesthude-eng](https://github.com/robesthude-eng).
 
 This guide explains how to set up your development environment, verify your changes, and submit pull requests.
 
@@ -11,7 +11,7 @@ This guide explains how to set up your development environment, verify your chan
 - **Repository:** [robesthude-eng/rustyrar-rar-create](https://github.com/robesthude-eng/rustyrar-rar-create)
 - **Default branch:** `main`
 - **Maintainer:** [robesthude-eng](https://github.com/robesthude-eng)
-- **License:** [MIT](LICENSE) (Copyright 2026 Sujalx7)
+- **License:** [MIT](LICENSE) (Copyright 2026 VASILIEV GRIGORY)
 - **Homepage:** https://github.com/robesthude-eng/rustyrar-rar-create
 - **Primary language:** Rust
 - **Tech stack:** Rust, Tauri v2, Node.js / npm, TypeScript, Vite, GitHub Actions
@@ -40,7 +40,7 @@ Copy `.env.example` to `.env` in the relevant package directories and fill in th
 
 ```bash
 git clone https://github.com/robesthude-eng/rustyrar-rar-create.git
-cd Rustyrar
+cd rustyrar-rar-create
 ```
 
 ### Rust workspace setup
@@ -183,7 +183,7 @@ Detect .zst files via magic bytes and expose through the Format enum.
 
 ### Pull request workflow
 
-1. Push your branch to your fork of `robesthude-eng/rustyrar-rar-create`.
+1. Push your branch to the repository.
 2. Open a pull request against `main`.
 3. Fill out the PR template (if present) with a clear description of changes, linked issues, and verification steps you performed.
 4. The maintainer ([robesthude-eng](https://github.com/robesthude-eng)) will review your PR. Be prepared to address review comments and re-run verification commands if requested.
