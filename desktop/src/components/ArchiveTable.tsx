@@ -151,7 +151,7 @@ export function ArchiveTable({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Sticky 30px Arke column header */}
+      {/* Sticky column header */}
       <div
         role="row"
         className="grid h-[30px] shrink-0 grid-cols-[minmax(220px,1fr)_92px_92px_84px_144px_92px] items-center border-b border-[var(--rr-line)] px-4 text-[12px] font-medium text-[var(--rr-text-subtle)]"
