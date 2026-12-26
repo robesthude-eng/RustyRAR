@@ -575,16 +575,25 @@ impl RustyRarApp {
             ThemeMode::Light => egui::Visuals::light(),
         };
         if self.theme == ThemeMode::Dark {
-            visuals.panel_fill = Color32::from_rgb(18, 18, 22);
-            visuals.window_fill = Color32::from_rgb(24, 24, 29);
-            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(26, 27, 32);
-            visuals.widgets.inactive.bg_fill = Color32::from_rgb(36, 37, 44);
-            visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 50, 58);
+            // Fluent-style elevation: base dark, elevated surfaces slightly lighter
+            visuals.panel_fill = Color32::from_rgb(28, 28, 32);
+            visuals.window_fill = Color32::from_rgba_unmultiplied(36, 36, 42, 230); // acrylic-like
+            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(32, 32, 38);
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(42, 42, 50);
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 52, 62);
             visuals.widgets.active.bg_fill = self.accent;
+            visuals.extreme_bg_color = Color32::from_rgb(20, 20, 24);
         }
         let [r, g, b, _] = self.accent.to_array();
-        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(r, g, b, 80);
-        visuals.selection.stroke = Stroke::new(1.0_f32, self.accent);
+        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(r, g, b, 60);
+        visuals.selection.stroke = Stroke::new(1.0, self.accent);
+        // Softer geometry (Fluent: 4/8 px)
+        visuals.widgets.noninteractive.rounding = Rounding::same(6.0);
+        visuals.widgets.inactive.rounding = Rounding::same(6.0);
+        visuals.widgets.hovered.rounding = Rounding::same(6.0);
+        visuals.widgets.active.rounding = Rounding::same(6.0);
+        visuals.window_rounding = Rounding::same(8.0);
+        visuals.menu_rounding = Rounding::same(8.0);
         ctx.set_visuals(visuals);
     }
 
