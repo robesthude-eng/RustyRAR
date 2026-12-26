@@ -210,7 +210,7 @@ By participating in this project, you agree to interact respectfully with other 
 - [README.md](README.md) — project overview and usage
 - [LICENSE](LICENSE) — MIT license text
 - [docs/brand-guidelines.md](docs/brand-guidelines.md) — branding and design guidelines
-- [Tauri v2 documentation](https://tauri.app/v2/) — desktop framework reference
+- [Tauri v2 documentation](https://v2.tauri.app/) — desktop framework reference
 - [Rust documentation](https://doc.rust-lang.org/) — language reference
 
 Thank you for helping make RustyRAR better!
