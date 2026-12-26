@@ -20,7 +20,7 @@ Written in Rust. <a href="#building-from-source">Build from source</a>.</p>
 
 ### Download
 
-No release is published for this fork yet. Every push builds the Windows installer and binaries in CI.
+No release is published yet. Every push builds the Windows installer and binaries in CI.
 
 | | Windows x64 |
 | --- | --- |
@@ -37,8 +37,8 @@ No release is published for this fork yet. Every push builds the Windows install
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>8+</h3>archive formats<br><sub>ZIP, RAR, 7Z, TAR, GZ, ZST</sub></td>
-    <td align="center" width="25%"><h3>1 MB</h3>buffered ZIP I/O<br><sub>+ Rayon &amp; multi-threaded Zstd</sub></td>
-    <td align="center" width="25%"><h3>AES-256</h3>encrypted archives<br><sub>create &amp; extract safely</sub></td>
+    <td align="center" width="25%"><h3>1 MB</h3>buffered ZIP I/O<br><sub>+ Rayon & multi-threaded Zstd</sub></td>
+    <td align="center" width="25%"><h3>AES-256</h3>encrypted archives<br><sub>create & extract safely</sub></td>
     <td align="center" width="25%"><h3>0</h3>ads, popups, or telemetry<br><sub>free and open source</sub></td>
   </tr>
 </table>
@@ -175,12 +175,9 @@ RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It conne
 
 ## Acknowledgements
 
-This repository is a fork of [Sujalx77/Rustyrar](https://github.com/Sujalx77/Rustyrar) (MIT), extended with RAR creation. Thanks to its author for the original desktop app.
-
 UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, Tauri v2, React, Tailwind CSS, shadcn/ui, GSAP, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
 
 ## Author & License
 
-- **Fork maintainer:** [robesthude-eng](https://github.com/robesthude-eng) — [robesthude-eng/rustyrar-rar-create](https://github.com/robesthude-eng/rustyrar-rar-create)
-- **Original author:** [Sujalx7](https://github.com/Sujalx77) — [Sujalx77/Rustyrar](https://github.com/Sujalx77/Rustyrar)
+- **Author:** [robesthude-eng](https://github.com/robesthude-eng) — [robesthude-eng/rustyrar-rar-create](https://github.com/robesthude-eng/rustyrar-rar-create)
 - **License:** MIT
