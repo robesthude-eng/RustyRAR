@@ -1615,7 +1615,12 @@ impl RustyRarApp {
                         ui.image((tex.id(), Vec2::splat(20.0)));
                     }
                     let filter_w = 190.0;
-                    if let Some(listing) = self.listing.as_ref() {
+                    if self.listing.is_some() {
+                        let archive_name = self.listing.as_ref().map(|l| {
+                            l.archive_path.file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| l.archive_path.to_string_lossy().into_owned())
+                        }).unwrap_or_default();
                         let can_back = self.nav_pos > 0;
                         let can_fwd = self.nav_pos + 1 < self.nav_history.len();
                         let can_up = !self.current_dir.is_empty();
@@ -1628,11 +1633,6 @@ impl RustyRarApp {
                         if ui.add_enabled(can_up, egui::Button::new("⬆")).on_hover_text("Up").clicked() {
                             self.navigate_to(parent_dir(&self.current_dir));
                         }
-                        let archive_name = listing
-                            .archive_path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| listing.archive_path.to_string_lossy().into_owned());
                         let crumbs_w = (ui.available_width() - filter_w - 18.0).max(120.0);
                         ui.allocate_ui_with_layout(
                             Vec2::new(crumbs_w, 22.0),
