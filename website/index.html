@@ -138,10 +138,10 @@
       <div>
         <h2>Where it does not</h2>
         <p>
-          <strong>Creating <code>.rar</code> files.</strong> RAR compression is proprietary. RustyRAR browses, previews, tests, and extracts <code>.rar</code> archives (including password-protected ones), and recommends <code>.7z</code> or <code>.zip</code> when creating new archives.
+          <strong>Beating WinRAR on single-file <code>.rar</code> creation or extraction.</strong> WinRAR ships decades of hand-tuned assembly SIMD code. For single-file <code>.zip</code> Deflate or reference UnRAR extraction, speeds depend on the underlying codec; for multi-threaded speed, pick <code>.zst</code>.
         </p>
         <p>
-          <strong>Beating WinRAR on single-file <code>.rar</code> creation or extraction.</strong> WinRAR ships decades of hand-tuned assembly SIMD code. For single-file <code>.zip</code> Deflate or reference UnRAR extraction, speeds depend on the underlying codec; for multi-threaded speed, pick <code>.zst</code>.
+          <strong>Full feature parity with WinRAR on every edge case.</strong> RAR creation uses the pure-Rust <code>rar-rs</code> crate (RAR5). Compatibility with all WinRAR options and older RAR versions is still being validated.
         </p>
       </div>
     </section>
@@ -174,16 +174,16 @@
           <thead>
             <tr>
               <th>Format</th>
-              <th>Browse &amp; Preview</th>
+              <th>Browse & Preview</th>
               <th>Extract</th>
               <th>Create</th>
               <th>AES-256 Encryption</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td><code>.zip</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>Create &amp; Extract</td></tr>
-            <tr><td><code>.7z</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>Create &amp; Extract</td></tr>
-            <tr><td><code>.rar</code></td><td>Yes</td><td>Yes</td><td>Extract-only</td><td>Extract</td></tr>
+            <tr><td><code>.zip</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>Create & Extract</td></tr>
+            <tr><td><code>.7z</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>Create & Extract</td></tr>
+            <tr><td><code>.rar</code></td><td>Yes</td><td>Yes</td><td>Yes (RAR5 via rar-rs)</td><td>Create & Extract</td></tr>
             <tr><td><code>.tar</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>—</td></tr>
             <tr><td><code>.tar.gz</code> / <code>.tgz</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>—</td></tr>
             <tr><td><code>.tar.zst</code> / <code>.tzst</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>—</td></tr>
@@ -268,12 +268,12 @@ rustyrar.exe test backup.zip</code></pre>
 
       <h3>Can RustyRAR create <code>.rar</code> archives?</h3>
       <p>
-        No. RAR creation uses a proprietary license, so RustyRAR opens, previews, tests, and extracts <code>.rar</code> files only. Use <code>.7z</code> or <code>.zip</code> (both with optional AES-256 encryption) when creating new archives.
+        Yes. RAR5 archives are created with the pure-Rust <code>rar-rs</code> crate (BSD-2-Clause). Supported options include compression levels 0–5, solid mode, password, encrypted headers, multi-volume, and recovery records. Reading continues to use UnRAR.
       </p>
 
       <h3>How do updates work?</h3>
       <p>
-        Open <strong>Settings -&gt; Updates</strong> to check manually, or wait for the title bar pill when a new version ships. Clicking <strong>Update now</strong> downloads the official installer from <code>github.com/robesthude-eng/rustyrar-rar-create</code>, runs it silently in-place, and relaunches the app while preserving your theme and recent archives.
+        Open <strong>Settings -> Updates</strong> to check manually, or wait for the title bar pill when a new version ships. Clicking <strong>Update now</strong> downloads the official installer from <code>github.com/robesthude-eng/rustyrar-rar-create</code>, runs it silently in-place, and relaunches the app while preserving your theme and recent archives.
       </p>
 
       <h3>If your PC is turned off, will the app still run for users?</h3>
@@ -316,7 +316,7 @@ rustyrar.exe test backup.zip</code></pre>
         <h4>Source</h4>
         <a href="https://github.com/robesthude-eng/rustyrar-rar-create">GitHub repository</a>
         <a href="https://github.com/robesthude-eng/rustyrar-rar-create/issues">Report an issue</a>
-        <a href="https://github.com/robesthude-eng">Fork: robesthude-eng</a> · <a href="https://github.com/Sujalx77/Rustyrar">Original project</a>
+        <a href="https://github.com/robesthude-eng">Author: robesthude-eng</a>
       </div>
       <div>
         <h4>Design</h4>
