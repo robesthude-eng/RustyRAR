@@ -389,6 +389,12 @@ struct RustyRarApp {
     // Open archive state
     listing: Option<ArchiveListing>,
     current_dir: String,
+    /// Navigation history for back/forward.
+    nav_history: Vec<String>,
+    nav_pos: usize,
+    /// Cached rows for current view (rebuilt only on change).
+    cached_rows: Vec<DisplayRow>,
+    cached_for: (String, String),
     archive_password: String,
     last_op: Option<PasswordRetry>,
     password_prompt: Option<PasswordPrompt>,
@@ -483,6 +489,10 @@ impl RustyRarApp {
             icon_settings,
             listing: None,
             current_dir: String::new(),
+            nav_history: vec![String::new()],
+            nav_pos: 0,
+            cached_rows: Vec::new(),
+            cached_for: (String::new(), String::new()),
             archive_password: String::new(),
             last_op: None,
             password_prompt: None,
@@ -697,6 +707,9 @@ impl RustyRarApp {
                 ));
                 self.listing = Some(listing);
                 self.current_dir.clear();
+                self.nav_history = vec![String::new()];
+                self.nav_pos = 0;
+                self.cached_rows.clear();
                 self.selected.clear();
                 self.select_anchor = None;
                 self.last_error = None;
@@ -721,6 +734,41 @@ impl RustyRarApp {
                 s.current_file = ev.current_file;
             }
         })
+    }
+
+    /// Full paths of the selected rows. An empty list means "the whole archive".
+    fn navigate_to(&mut self, dir: String) {
+        if dir == self.current_dir {
+            return;
+        }
+        // Trim forward history and push new
+        self.nav_history.truncate(self.nav_pos + 1);
+        self.nav_history.push(dir.clone());
+        self.nav_pos = self.nav_history.len() - 1;
+        self.current_dir = dir;
+        self.selected.clear();
+        self.select_anchor = None;
+        self.cached_rows.clear();
+    }
+
+    fn nav_back(&mut self) {
+        if self.nav_pos > 0 {
+            self.nav_pos -= 1;
+            self.current_dir = self.nav_history[self.nav_pos].clone();
+            self.selected.clear();
+            self.select_anchor = None;
+            self.cached_rows.clear();
+        }
+    }
+
+    fn nav_forward(&mut self) {
+        if self.nav_pos + 1 < self.nav_history.len() {
+            self.nav_pos += 1;
+            self.current_dir = self.nav_history[self.nav_pos].clone();
+            self.selected.clear();
+            self.select_anchor = None;
+            self.cached_rows.clear();
+        }
     }
 
     /// Full paths of the selected rows. An empty list means "the whole archive".
@@ -1460,6 +1508,9 @@ impl RustyRarApp {
                             ui.close_menu();
                             self.listing = None;
                             self.current_dir.clear();
+                            self.nav_history = vec![String::new()];
+                            self.nav_pos = 0;
+                            self.cached_rows.clear();
                             self.filter.clear();
                             self.selected.clear();
                             self.select_anchor = None;
@@ -1565,12 +1616,17 @@ impl RustyRarApp {
                     }
                     let filter_w = 190.0;
                     if let Some(listing) = self.listing.as_ref() {
+                        let can_back = self.nav_pos > 0;
+                        let can_fwd = self.nav_pos + 1 < self.nav_history.len();
                         let can_up = !self.current_dir.is_empty();
-                        if ui
-                            .add_enabled(can_up, egui::Button::new("⬆"))
-                            .clicked()
-                        {
-                            self.current_dir = parent_dir(&self.current_dir);
+                        if ui.add_enabled(can_back, egui::Button::new("◀")).on_hover_text("Back").clicked() {
+                            self.nav_back();
+                        }
+                        if ui.add_enabled(can_fwd, egui::Button::new("▶")).on_hover_text("Forward").clicked() {
+                            self.nav_forward();
+                        }
+                        if ui.add_enabled(can_up, egui::Button::new("⬆")).on_hover_text("Up").clicked() {
+                            self.navigate_to(parent_dir(&self.current_dir));
                         }
                         let archive_name = listing
                             .archive_path
@@ -1595,9 +1651,7 @@ impl RustyRarApp {
                                             .selectable_label(is_root, root_label)
                                             .clicked()
                                         {
-                                            self.current_dir.clear();
-                                            self.selected.clear();
-                                            self.select_anchor = None;
+                                            self.navigate_to(String::new());
                                         }
                                         if !self.current_dir.is_empty() {
                                             let parts: Vec<String> = self
@@ -1624,9 +1678,7 @@ impl RustyRarApp {
                                                     .selectable_label(is_last, txt)
                                                     .clicked()
                                                 {
-                                                    self.current_dir = target;
-                                                    self.selected.clear();
-                                                    self.select_anchor = None;
+                                                    self.navigate_to(target);
                                                 }
                                             }
                                         }
@@ -1718,10 +1770,17 @@ impl RustyRarApp {
 
         // 5. Classic Tight File List Table
         egui::CentralPanel::default().show(ctx, |ui| {
-            if let Some(listing) = self.listing.clone() {
+            if self.listing.is_some() {
                 let filter_lower = self.filter.trim().to_lowercase();
+                let cache_key = (self.current_dir.clone(), filter_lower.clone());
+                if self.cached_for != cache_key {
+                    if let Some(listing) = self.listing.as_ref() {
+                        self.cached_rows = build_dir_view(&listing.entries, &self.current_dir, &filter_lower);
+                    }
+                    self.cached_for = cache_key;
+                }
                 let show_up = filter_lower.is_empty() && !self.current_dir.is_empty();
-                let rows = build_dir_view(&listing.entries, &self.current_dir, &filter_lower);
+                let rows = &self.cached_rows;
                 let mut navigate_to: Option<String> = None;
                 let mut menu_extract_here = false;
                 let mut menu_extract_to = false;
@@ -1777,7 +1836,10 @@ impl RustyRarApp {
                     } else {
                         Color32::from_rgba_unmultiplied(0, 0, 0, 10)
                     };
-                    let sel_fill = Color32::from_rgba_unmultiplied(234, 113, 40, 90);
+                    let sel_fill = {
+                        let [r, g, b, _] = self.accent.to_array();
+                        Color32::from_rgba_unmultiplied(r, g, b, 70)
+                    };
                     let font = egui::FontId::proportional(13.0);
 
                     // Header row
@@ -1823,7 +1885,7 @@ impl RustyRarApp {
                                 }
                             }
 
-                            for (idx, row) in rows.iter().take(3000).enumerate() {
+                            for (idx, row) in rows.iter().enumerate() {
                                 let lock = if row.encrypted { " 🔒" } else { "" };
                                 let ext_type = if row.is_dir {
                                     i18n::tr(self.language, "File folder").to_owned()
@@ -1974,9 +2036,7 @@ impl RustyRarApp {
                 }
 
                 if let Some(next_dir) = navigate_to {
-                    self.current_dir = next_dir;
-                    self.selected.clear();
-                    self.select_anchor = None;
+                    self.navigate_to(next_dir);
                 }
 
                 // Drag-out: if drag ended outside the window, extract to a folder
