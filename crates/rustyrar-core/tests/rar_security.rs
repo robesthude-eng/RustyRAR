@@ -6,8 +6,7 @@
 
 use rar_rs::{ArchiveVersion, ArchiveWriter, EntryWriteOptions, WriterOptions};
 use rustyrar_core::{
-    ArchiveFormat, CancelToken, CompressionLevel, CreateOptions, ExtractOptions, ExtractTarget,
-    ProgressTracker, RarOptions, RustyRarError, create_archive, extract_archive, list_archive,
+    CancelToken, ExtractOptions, ExtractTarget, ProgressTracker, RustyRarError, extract_archive,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,6 +118,9 @@ fn extract_rejects_dotdot_hidden_in_nested_name() {
 #[cfg(unix)]
 #[test]
 fn creation_does_not_follow_symlink_out_of_the_input_folder() {
+    use rustyrar_core::{
+        ArchiveFormat, CompressionLevel, CreateOptions, RarOptions, create_archive, list_archive,
+    };
     let tmp = TempDir::new().unwrap();
     let secret = tmp.path().join("secret.txt");
     fs::write(&secret, "TOP-SECRET-OUTSIDE-ROOT").unwrap();
