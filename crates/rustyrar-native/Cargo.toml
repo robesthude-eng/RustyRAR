@@ -5,8 +5,8 @@ name = "rustyrar-native"
 version = "0.3.13"
 edition = "2024"
 license = "MIT"
-authors = ["Sujalx7"]
-repository = "https://github.com/Sujalx77/Rustyrar"
+authors = ["Sujalx7", "robesthude-eng"]
+repository = "https://github.com/robesthude-eng/rustyrar-rar-create"
 
 [[bin]]
 name = "rustyrar-desktop"

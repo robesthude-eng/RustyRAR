@@ -7,7 +7,7 @@ The following versions of RustyRAR are currently supported with security updates
 | Version | Supported | Notes |
 |---------|-----------|-------|
 | `main` (default branch) | ✅ Yes | Active development branch; security patches are applied here first. |
-| Latest stable release | ✅ Yes | Published via GitHub Releases at https://github.com/Sujalx77/Rustyrar/releases |
+| Latest stable release | ✅ Yes | Published via GitHub Releases at https://github.com/robesthude-eng/rustyrar-rar-create/releases |
 | Older releases | ❌ No | Please upgrade to the latest release or build from `main`. |
 
 **Default branch:** `main`
@@ -24,14 +24,14 @@ Report security vulnerabilities privately using one of the following methods:
 
 1. **GitHub Private Vulnerability Reporting (preferred)**
    Submit a draft security advisory directly through GitHub:
-   https://github.com/Sujalx77/Rustyrar/security/advisories/new
+   https://github.com/robesthude-eng/rustyrar-rar-create/security/advisories/new
 
 2. **Email the maintainer**
    Contact the repository owner directly at the public email listed on their GitHub profile:
-   https://github.com/Sujalx77
+   https://github.com/robesthude-eng
 
 3. **Mention the maintainer**
-   You may reference `@Sujalx77` in your report so the maintainer is notified.
+   You may reference `@robesthude-eng` in your report so the maintainer is notified.
 
 ### What to include
 
@@ -121,9 +121,9 @@ If your antivirus blocks RustyRAR, do this:
 
 ## Policy scope
 
-This policy covers the RustyRAR repository at https://github.com/Sujalx77/Rustyrar and all crates under the `crates/` directory, the Tauri desktop application under `desktop/`, the CLI under `crates/rustyrar-cli/`, and native bindings under `crates/rustyrar-native/`.
+This policy covers the RustyRAR repository at https://github.com/robesthude-eng/rustyrar-rar-create and all crates under the `crates/` directory, the Tauri desktop application under `desktop/`, the CLI under `crates/rustyrar-cli/`, and native bindings under `crates/rustyrar-native/`.
 
-It does **not** cover third-party websites, the GitHub Pages site at https://sujalx77.github.io/Rustyrar/, or third-party dependencies (e.g., Tauri, Vite, 7-Zip bindings). Vulnerabilities in dependencies should be reported to their respective maintainers.
+It does **not** cover third-party websites, the GitHub Pages site (if deployed for this fork), or third-party dependencies (e.g., Tauri, Vite, 7-Zip bindings). Vulnerabilities in dependencies should be reported to their respective maintainers.
 
 ---
 
@@ -139,4 +139,4 @@ RustyRAR is licensed under the MIT License (Copyright 2026 Sujalx7). See `LICENS
 
 ---
 
-*Maintained by Sujalx7 (@Sujalx77)*
+*Maintained by robesthude-eng (@robesthude-eng). Original project by Sujalx7 (@Sujalx77).*

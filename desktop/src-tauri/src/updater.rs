@@ -8,8 +8,8 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const REPO_API_LATEST: &str = "https://api.github.com/repos/Sujalx77/Rustyrar/releases/latest";
-const ALLOWED_DOWNLOAD_PREFIX: &str = "https://github.com/Sujalx77/Rustyrar/";
+const REPO_API_LATEST: &str = "https://api.github.com/repos/robesthude-eng/rustyrar-rar-create/releases/latest";
+const ALLOWED_DOWNLOAD_PREFIX: &str = "https://github.com/robesthude-eng/rustyrar-rar-create/";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +76,7 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
     let latest_version = tag.trim_start_matches('v').trim_start_matches('V').to_owned();
     let release_url = json["html_url"]
         .as_str()
-        .unwrap_or("https://github.com/Sujalx77/Rustyrar/releases")
+        .unwrap_or("https://github.com/robesthude-eng/rustyrar-rar-create/releases")
         .to_owned();
     let notes = json["body"].as_str().unwrap_or("").trim().to_owned();
 
@@ -120,7 +120,7 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
         current_version: current_version().to_owned(),
         latest_version: current_version().to_owned(),
         update_available: false,
-        release_url: "https://github.com/Sujalx77/Rustyrar/releases".to_owned(),
+        release_url: "https://github.com/robesthude-eng/rustyrar-rar-create/releases".to_owned(),
         notes: String::new(),
         installer_url: None,
         installer_name: None,

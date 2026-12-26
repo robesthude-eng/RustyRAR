@@ -1,15 +1,15 @@
 const INSTALL_TABS = {
   installer: {
-    cmd: 'iwr "https://github.com/Sujalx77/Rustyrar/releases/latest/download/RustyRAR-v0.3.1-windows-x64-setup.exe" -OutFile RustyRAR-Setup.exe; .\\RustyRAR-Setup.exe',
-    hint: 'Or download <a id="direct-installer" href="https://github.com/Sujalx77/Rustyrar/releases/latest/download/RustyRAR-v0.3.1-windows-x64-setup.exe">RustyRAR-v0.3.1-windows-x64-setup.exe</a> directly (8.3 MB, no admin needed) · <a href="https://github.com/Sujalx77/Rustyrar/releases/latest/download/SHA256SUMS.txt">SHA-256</a>',
+    cmd: 'Download RustyRAR-setup-windows-x64 from the latest run: https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml',
+    hint: 'Per-user installer, no admin needed. Artifacts need a GitHub login and expire after 30 days. Open the <a id="direct-installer" href="https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml">RAR CI workflow</a>.',
   },
   cli: {
-    cmd: 'iwr "https://github.com/Sujalx77/Rustyrar/releases/latest/download/rustyrar.exe" -OutFile rustyrar.exe; .\\rustyrar.exe --help',
-    hint: 'Standalone 10.9 MB terminal tool. No installer or WebView2 required. See <a href="#cli">CLI examples below</a>.',
+    cmd: 'Download rustyrar-windows-x64 from the latest run: https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml',
+    hint: 'Standalone terminal tool (rustyrar.exe). See <a href="#cli">CLI examples below</a>.',
   },
   source: {
-    cmd: "git clone https://github.com/Sujalx77/Rustyrar.git && cd Rustyrar/desktop && npm install && npm run build && cd .. && cargo build --release -p rustyrar-desktop",
-    hint: "Requires Rust stable, Node.js, and Windows 10/11. Run <code>cargo test --workspace</code> to verify.",
+    cmd: "git clone https://github.com/robesthude-eng/rustyrar-rar-create.git && cd rustyrar-rar-create/desktop && npm ci && npm run build && cd .. && cargo build --release -p rustyrar-cli",
+    hint: "Requires Rust stable, Node.js 20, and Windows 10/11 with MSVC build tools. Run <code>cargo test --workspace</code> to verify.",
   },
 };
 
@@ -49,7 +49,7 @@ copyBtn.addEventListener("click", async () => {
 });
 
 // Gently hydrate latest release version & GitHub stars (falls back silently when offline)
-fetch("https://api.github.com/repos/Sujalx77/Rustyrar")
+fetch("https://api.github.com/repos/robesthude-eng/rustyrar-rar-create")
   .then((r) => (r.ok ? r.json() : null))
   .then((repo) => {
     if (!repo || typeof repo.stargazers_count !== "number") return;
@@ -61,7 +61,7 @@ fetch("https://api.github.com/repos/Sujalx77/Rustyrar")
   })
   .catch(() => {});
 
-fetch("https://api.github.com/repos/Sujalx77/Rustyrar/releases/latest")
+fetch("https://api.github.com/repos/robesthude-eng/rustyrar-rar-create/releases/latest")
   .then((r) => (r.ok ? r.json() : null))
   .then((rel) => {
     if (!rel || !rel.tag_name) return;

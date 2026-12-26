@@ -14,7 +14,7 @@ use std::process::ExitCode;
     author,
     version,
     about = "RustyRAR — fast, memory-safe, multi-threaded archive utility",
-    after_help = "Author: Sujalx7 — https://github.com/Sujalx77"
+    after_help = "Source: https://github.com/robesthude-eng/rustyrar-rar-create (fork of Sujalx77/Rustyrar, MIT)"
 )]
 struct Cli {
     #[command(subcommand)]

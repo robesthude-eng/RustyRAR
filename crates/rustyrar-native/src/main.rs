@@ -25,7 +25,7 @@ use std::thread;
 
 const APP_TITLE: &str = "RustyRAR";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const GITHUB_URL: &str = "https://github.com/Sujalx77/Rustyrar";
+const GITHUB_URL: &str = "https://github.com/robesthude-eng/rustyrar-rar-create";
 const ACCENT: Color32 = Color32::from_rgb(234, 113, 40);
 
 fn fmt_bytes(b: u64) -> String {
@@ -1474,9 +1474,9 @@ impl RustyRarApp {
                     ui.menu_button(i18n::tr(self.language, "Help"), |ui| {
                         if ui.button(i18n::tr(self.language, "GitHub Repository")).clicked() {
                             ui.close_menu();
-                            ctx.open_url(egui::OpenUrl::new_tab("https://github.com/Sujalx77/Rustyrar"));
+                            ctx.open_url(egui::OpenUrl::new_tab("https://github.com/robesthude-eng/rustyrar-rar-create"));
                         }
-                        ui.label(RichText::new(i18n::trf(self.language, "RustyRAR v{} by Sujalx7", &[APP_VERSION])).small().weak());
+                        ui.label(RichText::new(i18n::trf(self.language, "RustyRAR v{} by robesthude-eng", &[APP_VERSION])).small().weak());
                     });
                 });
             });
@@ -2319,8 +2319,8 @@ impl RustyRarApp {
                         ui.separator();
                     }
                     ui.horizontal(|ui| {
-                        ui.label(i18n::tr(self.language, "About RustyRAR by Sujalx7 —"));
-                        ui.hyperlink_to("github.com/Sujalx77/Rustyrar", GITHUB_URL);
+                        ui.label(i18n::tr(self.language, "About RustyRAR by robesthude-eng —"));
+                        ui.hyperlink_to("github.com/robesthude-eng/rustyrar-rar-create", GITHUB_URL);
                     });
                 });
             self.show_settings = open;

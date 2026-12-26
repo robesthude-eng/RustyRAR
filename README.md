@@ -3,12 +3,10 @@
 <h1 align="center">RustyRAR</h1>
 
 <p align="center"><b>A fast, memory-safe archive manager for Windows and Linux.</b><br>
-Written in Rust. <a href="#linux">Build the native Linux app</a>.</p>
+Written in Rust. <a href="#building-from-source">Build from source</a>.</p>
 
 <p align="center">
-  <a href="https://github.com/Sujalx77/Rustyrar/releases/latest"><img src="https://img.shields.io/github/v/release/Sujalx77/Rustyrar?label=version&color=c2410c" alt="Latest release"></a>
-  <a href="https://github.com/Sujalx77/Rustyrar/releases"><img src="https://img.shields.io/github/downloads/Sujalx77/Rustyrar/total?label=downloads&color=c2410c" alt="Total downloads"></a>
-  <a href="https://github.com/Sujalx77/Rustyrar/stargazers"><img src="https://img.shields.io/github/stars/Sujalx77/Rustyrar?style=flat&label=stars&color=c2410c" alt="GitHub stars"></a>
+  <a href="https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml"><img src="https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml/badge.svg" alt="RAR CI status"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/Rust-Tauri%20v2-c2410c" alt="Built with Rust and Tauri v2">
   <img src="https://img.shields.io/badge/license-MIT-c2410c" alt="MIT license">
@@ -22,19 +20,19 @@ Written in Rust. <a href="#linux">Build the native Linux app</a>.</p>
 
 ### Download
 
+No release is published for this fork yet. Every push builds the Windows installer and binaries in CI.
+
 | | Windows x64 |
 | --- | --- |
-| **Installer (Recommended)** | [RustyRAR-v0.3.1-windows-x64-setup.exe](https://github.com/Sujalx77/Rustyrar/releases/latest/download/RustyRAR-v0.3.1-windows-x64-setup.exe) |
-| **Portable Bundle** | [RustyRAR-v0.3.1-windows-x64.zip](https://github.com/Sujalx77/Rustyrar/releases/latest/download/RustyRAR-v0.3.1-windows-x64.zip) |
-| **GUI Binary Only** | [rustyrar-desktop.exe](https://github.com/Sujalx77/Rustyrar/releases/latest/download/rustyrar-desktop.exe) |
-| **CLI Binary Only** | [rustyrar.exe](https://github.com/Sujalx77/Rustyrar/releases/latest/download/rustyrar.exe) |
+| **Installer (per-user, no admin)** | `RustyRAR-setup-windows-x64` artifact in the latest successful run |
+| **CLI and GUI binaries** | `rustyrar-windows-x64` artifact in the same run |
 
-[All releases](https://github.com/Sujalx77/Rustyrar/releases) · [SHA-256 checksums](https://github.com/Sujalx77/Rustyrar/releases/latest/download/SHA256SUMS.txt)
+[Open the RAR CI workflow](https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml) → latest run → **Artifacts**. Artifacts need a GitHub login and expire after 30 days.
 
 </div>
 
 > [!IMPORTANT]
-> RustyRAR is published only here on [GitHub Releases](https://github.com/Sujalx77/Rustyrar/releases). The installer runs per-user without requiring administrator privileges, adds Start Menu shortcuts, registers **"Open with RustyRAR"** in Windows Explorer, and supports **in-app one-click updates**.
+> The installer runs per-user without requiring administrator privileges, adds Start Menu shortcuts, registers **"Open with RustyRAR"** in Windows Explorer, and supports **in-app one-click updates**.
 
 <table align="center">
   <tr>
@@ -171,25 +169,18 @@ Copy it from the `bin` folder of the MinGW toolchain you built with to
 makensis "/DWINPTHREAD_DLL=C:\msys64\ucrt64\bin\libwinpthread-1.dll" scripts\installer.nsi
 ```
 
-## Star History
-
-<a href="https://www.star-history.com/?repos=sujalx77%2Frustyrar&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=sujalx77/rustyrar&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=sujalx77/rustyrar&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=sujalx77/rustyrar&type=date&legend=top-left" />
- </picture>
-</a>
-
 ## Privacy
 
-RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/Sujalx77/Rustyrar/releases/latest` for updates (and to download the official installer when you click **Update now**).
+RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/robesthude-eng/rustyrar-rar-create/releases/latest` for updates (and to download the installer when you click **Update now**). The updater verifies the SHA-256 checksum before it starts an installer.
 
 ## Acknowledgements
+
+This repository is a fork of [Sujalx77/Rustyrar](https://github.com/Sujalx77/Rustyrar) (MIT), extended with RAR creation. Thanks to its author for the original desktop app.
 
 UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, Tauri v2, React, Tailwind CSS, shadcn/ui, GSAP, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
 
 ## Author & License
 
-- **Author:** [Sujalx7](https://github.com/Sujalx77)
+- **Fork maintainer:** [robesthude-eng](https://github.com/robesthude-eng) — [robesthude-eng/rustyrar-rar-create](https://github.com/robesthude-eng/rustyrar-rar-create)
+- **Original author:** [Sujalx7](https://github.com/Sujalx77) — [Sujalx77/Rustyrar](https://github.com/Sujalx77/Rustyrar)
 - **License:** MIT
