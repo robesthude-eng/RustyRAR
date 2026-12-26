@@ -103,7 +103,7 @@ Security researchers should pay particular attention to:
 
 The RustyRAR binaries are **not code-signed yet**. Some antivirus products block them, and a few send a warning about the updater.
 
-The updater works like a normal desktop program since v0.3.13:
+The updater works like a normal desktop program since v0.4.0:
 
 - It downloads the installer to `%LOCALAPPDATA%\RustyRAR\updates`, not to the Temp folder.
 - It checks the file against the `SHA256SUMS.txt` of the release. A file that does not match never runs.

@@ -396,7 +396,6 @@ struct RustyRarApp {
 
     // Settings modal
     show_settings: bool,
-    rar_exe_path: String,
     #[cfg(windows)]
     ctx_menu_enabled: bool,
     #[cfg(windows)]
@@ -432,9 +431,6 @@ impl RustyRarApp {
 
         #[cfg(windows)]
         let ctx_menu_enabled = context_menu::status().enabled;
-        let saved_rar = Self::load_rar_exe_path()
-            .or_else(|| Self::detect_rar_exe().map(|p| p.to_string_lossy().into_owned()))
-            .unwrap_or_default();
         let mut app = Self {
             theme: Self::load_theme(),
             language: Self::load_language(),
@@ -461,7 +457,6 @@ impl RustyRarApp {
             rar_recovery: 0,
             rar_volume_mb: String::new(),
             show_settings: false,
-            rar_exe_path: saved_rar,
             #[cfg(windows)]
             ctx_menu_enabled,
             #[cfg(windows)]
@@ -784,18 +779,6 @@ impl RustyRarApp {
         }
     }
 
-    fn load_rar_exe_path() -> Option<String> {
-        Self::load_settings()
-            .get("rar_exe_path")
-            .and_then(|s| s.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| s.to_owned())
-    }
-
-    fn save_rar_exe_path(path: &str) {
-        Self::save_setting("rar_exe_path", serde_json::json!(path.trim()));
-    }
-
     fn load_language() -> Language {
         Self::load_settings()
             .get("language")
@@ -812,10 +795,10 @@ impl RustyRarApp {
     fn relabel_context_menu(app: &Self) {
         #[cfg(windows)]
         if app.ctx_menu_enabled {
-            let rar = app.rar_exe_path.trim();
-            let rar = (!rar.is_empty()).then_some(rar);
-            let _ = context_menu::set_enabled(true, app.language, rar);
+            let _ = context_menu::set_enabled(true, app.language);
         }
+        #[cfg(not(windows))]
+        let _ = app;
     }
 
     fn load_theme() -> ThemeMode {
@@ -831,50 +814,6 @@ impl RustyRarApp {
             ThemeMode::Light => "light",
         };
         Self::save_setting("theme", serde_json::json!(code));
-    }
-
-    fn detect_rar_exe() -> Option<PathBuf> {
-        #[cfg(windows)]
-        {
-            for cand in [
-                r"C:\Program Files\WinRAR\Rar.exe",
-                r"C:\Program Files (x86)\WinRAR\Rar.exe",
-            ] {
-                let p = PathBuf::from(cand);
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-            use std::os::windows::process::CommandExt;
-            if let Ok(out) = std::process::Command::new("where.exe")
-                .arg("rar.exe")
-                .creation_flags(0x0800_0000)
-                .output()
-            {
-                if out.status.success() {
-                    if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
-                        let p = PathBuf::from(line.trim());
-                        if p.is_file() {
-                            return Some(p);
-                        }
-                    }
-                }
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            if let Ok(out) = std::process::Command::new("which").arg("rar").output() {
-                if out.status.success() {
-                    if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
-                        let p = PathBuf::from(line.trim());
-                        if p.is_file() {
-                            return Some(p);
-                        }
-                    }
-                }
-            }
-        }
-        None
     }
 
     fn start_create_direct(
@@ -2203,59 +2142,6 @@ impl RustyRarApp {
                     });
                     ui.add_space(8.0);
                     ui.separator();
-                    ui.strong(i18n::tr(self.language, "External RAR Encoder (optional, Total Commander style)"));
-                    ui.label(
-                        RichText::new(i18n::tr(self.language, "Point to WinRAR's Rar.exe to enable creating .rar archives without bundling proprietary code."))
-                            .small()
-                            .weak(),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut self.rar_exe_path)
-                                    .desired_width(260.0)
-                                    .hint_text(r"C:\Program Files\WinRAR\Rar.exe"),
-                            )
-                            .changed()
-                        {
-                            Self::save_rar_exe_path(&self.rar_exe_path);
-                        }
-                        if ui.button(i18n::tr(self.language, "Browse...")).clicked() {
-                            if let Some(p) = dialogs::pick_rar_exe_dialog(self.language) {
-                                self.rar_exe_path = p.to_string_lossy().into_owned();
-                                Self::save_rar_exe_path(&self.rar_exe_path);
-                            }
-                        }
-                        if ui.button(i18n::tr(self.language, "Auto-detect")).clicked() {
-                            if let Some(p) = Self::detect_rar_exe() {
-                                self.rar_exe_path = p.to_string_lossy().into_owned();
-                                Self::save_rar_exe_path(&self.rar_exe_path);
-                                self.toast = Some(i18n::trf(
-                                    self.language,
-                                    "Found Rar.exe: {}",
-                                    &[&self.rar_exe_path],
-                                ));
-                            } else {
-                                self.last_error = Some(i18n::tr(self.language, "Rar.exe not found in default WinRAR paths or PATH.").to_owned());
-                            }
-                        }
-                    });
-                    let rar_ok = !self.rar_exe_path.trim().is_empty()
-                        && std::path::Path::new(self.rar_exe_path.trim()).is_file();
-                    ui.label(
-                        RichText::new(if rar_ok {
-                            i18n::tr(self.language, "Status: Rar.exe found — creating .rar archives is enabled.")
-                        } else {
-                            i18n::tr(self.language, "Status: Not configured (extracting .rar still works built-in).")
-                        })
-                        .small()
-                        .color(if rar_ok {
-                            Color32::from_rgb(89, 195, 123)
-                        } else {
-                            Color32::GRAY
-                        }),
-                    );
-                    ui.separator();
                     #[cfg(windows)]
                     {
                         let mut enabled = self.ctx_menu_enabled;
@@ -2263,9 +2149,7 @@ impl RustyRarApp {
                             .checkbox(&mut enabled, i18n::tr(self.language, "Windows Explorer right-click menu (HKCU, no admin)"))
                             .changed()
                         {
-                            let rar = self.rar_exe_path.trim();
-                            let rar = (!rar.is_empty()).then_some(rar);
-                            match context_menu::set_enabled(enabled, self.language, rar) {
+                            match context_menu::set_enabled(enabled, self.language) {
                                 Ok(st) => self.ctx_menu_enabled = st.enabled,
                                 Err(e) => self.last_error = Some(e),
                             }

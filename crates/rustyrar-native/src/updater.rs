@@ -266,9 +266,9 @@ mod tests {
     #[test]
     fn checksum_line_is_found_by_name() {
         let list = "aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999  other.exe\n\
-                   0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  RustyRAR-v0.3.13-windows-x64-setup.exe\n";
+                   0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  RustyRAR-v0.4.0-windows-x64-setup.exe\n";
         assert_eq!(
-            find_checksum(list, "RustyRAR-v0.3.13-windows-x64-setup.exe").as_deref(),
+            find_checksum(list, "RustyRAR-v0.4.0-windows-x64-setup.exe").as_deref(),
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
         );
         assert_eq!(find_checksum(list, "missing.exe"), None);

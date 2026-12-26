@@ -20,8 +20,8 @@ const MENU_LABEL: &str = "RustyRAR";
 #[cfg(windows)]
 const ARCHIVE_VERBS: [&str; 4] = ["open", "extract_here", "extract_folder", "test_archive"];
 
-/// Verbs of the compress items on a file or a folder. "CompressRar" is written
-/// only when WinRAR's Rar.exe path is known.
+/// Verbs of the compress items on a file or a folder. "CompressRar" is always
+/// written, because RAR is created by the built-in encoder (no Rar.exe needed).
 #[cfg(windows)]
 const ITEM_VERBS: [&str; 5] = [
     "Compress",
@@ -185,12 +185,10 @@ pub fn status() -> ContextMenuStatus {
 
 /// Writes the Explorer menu labels in the chosen language. The registry key
 /// names stay the same, so switching language never breaks the menu.
-/// `rar_exe` adds the "Compress to RAR" item when the path is set.
 #[cfg(windows)]
 pub fn set_enabled(
     enable: bool,
     lang: Language,
-    rar_exe: Option<&str>,
 ) -> Result<ContextMenuStatus, String> {
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
@@ -257,19 +255,15 @@ pub fn set_enabled(
             format!("\"{exe_str}\" test \"%1\""),
         ),
     ];
-    // RAR creation needs WinRAR's Rar.exe, so the item shows only when it is set.
-    if let Some(rar) = rar_exe.map(str::trim).filter(|p| !p.is_empty()) {
-        if std::path::Path::new(rar).is_file() {
-            items.insert(
-                2,
-                (
-                    "CompressRar",
-                    tr(lang, "Compress to RAR"),
-                    format!("\"{exe_str}\" create \"%1.rar\" %*"),
-                ),
-            );
-        }
-    }
+    // RAR is written by the built-in rar-rs encoder, so the item is always available.
+    items.insert(
+        2,
+        (
+            "CompressRar",
+            tr(lang, "Compress to RAR"),
+            format!("\"{exe_str}\" create \"%1.rar\" %*"),
+        ),
+    );
     // Every item on a file or a folder sits in one "RustyRAR" submenu.
     write_submenu(&hkcu, file_menu_key(), &icon_val, &items, true)?;
 
@@ -373,7 +367,6 @@ pub fn status() -> ContextMenuStatus {
 pub fn set_enabled(
     _enable: bool,
     lang: Language,
-    _rar_exe: Option<&str>,
 ) -> Result<ContextMenuStatus, String> {
     Err(tr(lang, "Windows Explorer context menu is available only on Windows.").to_owned())
 }
