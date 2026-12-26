@@ -13,7 +13,7 @@ interface PaletteTone {
   label: string;
 }
 
-// Arke-inspired harmonious OKLCH-balanced flat tones per file category & archive format
+// Vault Copper flat tones per file category & archive format
 const FORMAT_TONES: Record<string, PaletteTone> = {
   zip: { body: "#f7caa4", deep: "#df8b4a", band: "#c2410c", ink: "#ffffff", label: "ZIP" },
   rar: { body: "#e6c3f3", deep: "#b26dd1", band: "#7e22ce", ink: "#ffffff", label: "RAR" },
