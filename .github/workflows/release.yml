@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.4.8). Leave empty to use current."
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -30,7 +35,9 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          if ("${{ github.ref_type }}" -eq "tag") {
+          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.tag }}" -ne "") {
+            $ver = "${{ inputs.tag }}".TrimStart("v")
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
             $ver = "${{ github.ref_name }}".TrimStart("v")
           } else {
             $match = Select-String -Path "crates/rustyrar-native/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"'
@@ -91,7 +98,10 @@ jobs:
       - name: Resolve version
         id: version
         run: |
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.tag }}" ]]; then
+            VER="${{ inputs.tag }}"
+            VER="${VER#v}"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
             VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' crates/rustyrar-native/Cargo.toml | head -n 1)"
@@ -128,7 +138,7 @@ jobs:
 
   release:
     needs: [build-windows, build-macos]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: always() && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
       - name: Download build artifacts
@@ -143,8 +153,23 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Determine tag
+        id: tag
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.tag }}" ]]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            VER=$(ls dist/RustyRAR-v*-windows-x64-setup.exe 2>/dev/null | head -1 | sed -n 's/.*RustyRAR-v\(.*\)-windows-x64-setup.exe/\1/p')
+            echo "name=v${VER}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: RustyRAR ${{ steps.tag.outputs.name }}
           generate_release_notes: true
           files: dist/*
+          make_latest: true
