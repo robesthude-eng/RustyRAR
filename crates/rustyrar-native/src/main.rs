@@ -378,13 +378,6 @@ struct RustyRarApp {
     accent: Color32,
     mode: LaunchMode,
     logo_tex: Option<egui::TextureHandle>,
-    icon_add: Option<egui::TextureHandle>,
-    icon_open: Option<egui::TextureHandle>,
-    icon_extract: Option<egui::TextureHandle>,
-    icon_smart: Option<egui::TextureHandle>,
-    icon_test: Option<egui::TextureHandle>,
-    icon_find: Option<egui::TextureHandle>,
-    icon_settings: Option<egui::TextureHandle>,
 
     // Open archive state
     listing: Option<ArchiveListing>,
@@ -448,22 +441,6 @@ impl RustyRarApp {
             })
         };
 
-        let load_icon = |name: &str, bytes: &[u8]| -> Option<egui::TextureHandle> {
-            image::load_from_memory(bytes).ok().map(|img| {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                cc.egui_ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR)
-            })
-        };
-        let icon_add = load_icon("icon_add", include_bytes!("../assets/add.png"));
-        let icon_open = load_icon("icon_open", include_bytes!("../assets/open.png"));
-        let icon_extract = load_icon("icon_extract", include_bytes!("../assets/extract.png"));
-        let icon_smart = load_icon("icon_smart", include_bytes!("../assets/smart.png"));
-        let icon_test = load_icon("icon_test", include_bytes!("../assets/test.png"));
-        let icon_find = load_icon("icon_find", include_bytes!("../assets/find.png"));
-        let icon_settings = load_icon("icon_settings", include_bytes!("../assets/settings.png"));
-
         #[cfg(windows)]
         let ctx_menu_enabled = context_menu::status().enabled;
         let mut app = Self {
@@ -472,13 +449,6 @@ impl RustyRarApp {
             accent: Self::load_accent(),
             mode: mode.clone(),
             logo_tex,
-            icon_add,
-            icon_open,
-            icon_extract,
-            icon_smart,
-            icon_test,
-            icon_find,
-            icon_settings,
             listing: None,
             current_dir: String::new(),
             archive_password: String::new(),
@@ -1328,12 +1298,7 @@ impl RustyRarApp {
         }
     }
 
-    fn toolbar_btn(
-        ui: &mut egui::Ui,
-        label: &str,
-        icon: Option<&egui::TextureHandle>,
-        enabled: bool,
-    ) -> bool {
+    fn toolbar_btn(ui: &mut egui::Ui, label: &str, glyph: &str, glyph_color: Color32, enabled: bool) -> bool {
         let desired = Vec2::new(66.0, 56.0);
         let (rect, resp) = ui.allocate_exact_size(
             desired,
@@ -1349,25 +1314,20 @@ impl RustyRarApp {
             Color32::TRANSPARENT
         };
         let stroke = if enabled && resp.hovered() {
-            Stroke::new(1.0, Color32::from_gray(160))
+            Stroke::new(1.0, glyph_color)
         } else {
             Stroke::NONE
         };
         ui.painter().rect(rect, Rounding::same(4.0), bg, stroke);
-        if let Some(tex) = icon {
-            let icon_size = 26.0;
-            let icon_rect = egui::Rect::from_center_size(
-                rect.center_top() + Vec2::new(0.0, 20.0),
-                Vec2::splat(icon_size),
-            );
-            let tint = if enabled {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(90)
-            };
-            ui.painter().image(tex.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
-        }
+        let gcol = if enabled { glyph_color } else { Color32::from_gray(110) };
         let tcol = if enabled { ui.visuals().text_color() } else { Color32::from_gray(110) };
+        ui.painter().text(
+            rect.center_top() + Vec2::new(0.0, 20.0),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            egui::FontId::proportional(20.0),
+            gcol,
+        );
         ui.painter().text(
             rect.center_bottom() - Vec2::new(0.0, 11.0),
             egui::Align2::CENTER_CENTER,
@@ -1485,23 +1445,23 @@ impl RustyRarApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Add"), self.icon_add.as_ref(), !busy) {
+                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Add"), "➕", self.accent, !busy) {
                         self.show_create = true;
                     }
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Open"), self.icon_open.as_ref(), !busy) {
+                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Open"), "📂", Color32::from_rgb(180, 170, 160), !busy) {
                         if let Some(p) = dialogs::open_archive_dialog(self.language) {
                             self.open_archive(p);
                         }
                     }
                     ui.separator();
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Extract To"), self.icon_extract.as_ref(), has_listing && !busy) {
+                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Extract To"), "📤", Color32::from_rgb(140, 150, 170), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
                             if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Select Extract Folder") {
                                 self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract(), true);
                             }
                         }
                     }
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Smart"), self.icon_smart.as_ref(), has_listing && !busy) {
+                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Smart"), "⚡", Color32::from_rgb(160, 170, 150), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
                             let tgt = Self::smart_extract_target(&l);
                             let mode_lbl = match tgt {
@@ -1521,13 +1481,13 @@ impl RustyRarApp {
                             self.start_extract(l.archive_path, tgt, self.selection_for_extract(), true);
                         }
                     }
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Test"), self.icon_test.as_ref(), has_listing && !busy) {
+                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Test"), "✔", Color32::from_rgb(150, 170, 160), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
                             self.start_test(l.archive_path);
                         }
                     }
                     ui.separator();
-                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Find"), self.icon_find.as_ref(), has_listing) {
+                    if Self::toolbar_btn(ui, i18n::tr(self.language, "Find"), "🔍", Color32::from_rgb(150, 160, 180), has_listing) {
                         // Focus stays on filter box in address bar
                         self.toast = Some(i18n::tr(self.language, "Type in the Filter box on the right to search entries.").to_owned());
                     }
@@ -1539,7 +1499,7 @@ impl RustyRarApp {
                     } else {
                         i18n::tr(self.language, "Settings")
                     };
-                    if Self::toolbar_btn(ui, set_lbl, self.icon_settings.as_ref(), true) {
+                    if Self::toolbar_btn(ui, set_lbl, "⚙", Color32::from_rgb(160, 160, 170), true) {
                         self.show_settings = true;
                     }
                 });
