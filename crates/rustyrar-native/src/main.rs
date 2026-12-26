@@ -2204,7 +2204,7 @@ impl RustyRarApp {
                     }
                     ui.horizontal(|ui| {
                         ui.label(i18n::tr(self.language, "About RustyRAR by robesthude-eng —"));
-                        ui.hyperlink_to("github.com/robesthude-eng/rustyrar-rar-create", GITHUB_URL);
+                        ui.hyperlink_to("github.com/robesthude-eng/RustyRAR", GITHUB_URL);
                     });
                 });
             self.show_settings = open;
