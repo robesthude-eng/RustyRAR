@@ -61,7 +61,7 @@ export function Toolbar({
 
   return (
     <div className="flex flex-col border-b border-[var(--rr-line)]">
-      {/* Row 1: Breadcrumb Path Bar (Arke 44px pane row) */}
+      {/* Row 1: Breadcrumb Path Bar */}
       <div className="flex h-11 items-center justify-between gap-2 px-3">
         <nav
           aria-label={t("Current location")}
