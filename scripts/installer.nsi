@@ -5,7 +5,7 @@ Unicode True
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.4.22"
+  !define APP_VERSION "0.4.23"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "..\target\release\RustyRAR-v${APP_VERSION}-windows-x64-setup.exe"
