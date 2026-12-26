@@ -54,13 +54,19 @@ jobs:
           # Optional: installer.nsi default (overridden at build time, but keep in sync)
           sed -i "s/!define APP_VERSION \"$CURRENT\"/!define APP_VERSION \"$NEW_VERSION\"/" scripts/installer.nsi || true
 
+          # Update package versions recorded in lockfiles (required for --locked)
+          sed -i "s/version = \"$CURRENT\"/version = \"$NEW_VERSION\"/g" Cargo.lock || true
+          if [ -f crates/rustyrar-native/Cargo.lock ]; then
+            sed -i "s/version = \"$CURRENT\"/version = \"$NEW_VERSION\"/g" crates/rustyrar-native/Cargo.lock || true
+          fi
+
           # Show diff
           git diff --stat
 
       - name: Commit and tag
         run: |
           VERSION="${{ steps.bump.outputs.version }}"
-          git add Cargo.toml crates/rustyrar-native/Cargo.toml desktop/package.json scripts/installer.nsi
+          git add Cargo.toml crates/rustyrar-native/Cargo.toml desktop/package.json scripts/installer.nsi Cargo.lock crates/rustyrar-native/Cargo.lock || true
           git commit -m "chore: bump version to $VERSION"
           git tag -a "v$VERSION" -m "Release v$VERSION"
           git push origin main
