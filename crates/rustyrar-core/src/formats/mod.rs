@@ -65,6 +65,11 @@ pub fn collect_input_items(inputs: &[PathBuf]) -> Result<(Vec<InputItem>, u64), 
         // Directory: walk recursively including the root folder name.
         for entry_res in WalkDir::new(raw_input).follow_links(false) {
             let entry = entry_res.map_err(|e| RustyRarError::Io(e.into()))?;
+            // A symlink or junction inside the folder can point outside it. Its target's
+            // bytes would then be archived under a name in the tree, so links are skipped.
+            if entry.path_is_symlink() {
+                continue;
+            }
             let rel = entry
                 .path()
                 .strip_prefix(base_parent)

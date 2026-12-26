@@ -81,9 +81,10 @@ Right-click any archive in Windows Explorer and choose **Extract Here**, **Extra
 **RAR notes**
 
 - RAR creation uses the pure-Rust [`rar-rs`](https://crates.io/crates/rar-rs) crate (BSD-2-Clause). It does not use UnRAR source code and does not embed `Rar.exe`. Options: level 0–5, solid mode, password, header encryption, volume size, and recovery-record percent. Reading uses the UnRAR library through `unrar_sys`.
-- RAR4 creation is not yet verified. Use RAR5 (the default) for new archives.
+- RAR4 creation: the library writer is covered by a test, but RustyRAR does not offer RAR4 in its UI or CLI. New archives are RAR5.
+- Compatibility of created archives with WinRAR has not been tested. Verified: reading them through `unrar_sys` (UnRAR code) and `libarchive`.
 - If `rar-rs` is missing from the build, RAR creation returns a clear error. The app does not fall back to an external `Rar.exe`.
-- RAR and WinRAR are trademarks of RARLAB. RustyRAR is not affiliated with or endorsed by RARLAB.
+- RAR and WinRAR are trademarks of RARLAB. RustyRAR is not affiliated with or endorsed by RARLAB. Third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Desktop vs CLI
 

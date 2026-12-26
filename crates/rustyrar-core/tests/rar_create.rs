@@ -282,11 +282,35 @@ fn cancelled_before_start_is_reported_as_cancelled() {
     assert!(matches!(res, Err(RustyRarError::Cancelled)), "{res:?}");
 }
 
+/// Sum of every regular file under `root`, the number the progress total must equal.
+fn total_file_bytes(root: &Path) -> u64 {
+    walkdir_files(root).iter().map(|p| fs::metadata(p).unwrap().len()).sum()
+}
+
+fn walkdir_files(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(root).unwrap().flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            out.extend(walkdir_files(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Regression for the "6 B" report: a tiny file next to a large one. The bytes shown must
+/// be the sum of all files, both in the final progress event and in the returned summary.
 #[test]
-fn progress_reports_bytes_for_rar_create() {
+fn progress_total_equals_sum_of_file_sizes() {
     use std::sync::{Arc, Mutex};
     let tmp = TempDir::new().unwrap();
     let project = seed_tree(tmp.path());
+    fs::write(project.join("a.txt"), b"hello\n").unwrap(); // 6 bytes, sorts before the blob
+    let expected = total_file_bytes(&project);
+    assert!(expected > 300_000, "fixture should be large");
+
     let last = Arc::new(Mutex::new(0u64));
     let sink = Arc::clone(&last);
     let tracker = ProgressTracker::new("create", 0, 0, move |ev| {
@@ -295,6 +319,8 @@ fn progress_reports_bytes_for_rar_create() {
     let mut opts = rar_options(RarOptions::default());
     opts.inputs = vec![project];
     opts.output_path = tmp.path().join("progress.rar");
-    create_archive(&opts, &tracker, &CancelToken::new()).unwrap();
-    assert!(*last.lock().unwrap() >= 300_000, "bytes progress not reported");
+    let summary = create_archive(&opts, &tracker, &CancelToken::new()).unwrap();
+
+    assert_eq!(summary.bytes_processed, expected, "summary bytes differ from input total");
+    assert_eq!(*last.lock().unwrap(), expected, "final progress event differs from input total");
 }

@@ -1,0 +1,77 @@
+name: RAR CI
+
+# Builds and tests the RAR creation work on Linux and Windows.
+# The Windows job is the check that matters for the shipped product: rar-rs and unrar_sys
+# (C++ UnRAR code) must compile with MSVC, and the Tauri desktop app must build.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (core, cli, zip-slip, RAR)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test rustyrar-core and rustyrar-cli
+        run: cargo test --locked -p rustyrar-core -p rustyrar-cli
+
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --locked -p rustyrar-core -p rustyrar-cli --all-targets -- -D warnings
+
+  windows:
+    name: Windows (MSVC build, tests, Tauri desktop)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            crates/rustyrar-native -> target
+
+      - name: Build rustyrar-core and rustyrar-cli (MSVC)
+        run: cargo build --locked -p rustyrar-core -p rustyrar-cli
+
+      - name: Test rustyrar-core and rustyrar-cli (MSVC)
+        run: cargo test --locked -p rustyrar-core -p rustyrar-cli
+
+      - name: Clippy on Windows (warnings are errors)
+        run: cargo clippy --locked -p rustyrar-core -p rustyrar-cli --all-targets -- -D warnings
+
+      - name: Build rustyrar-native (eframe GUI)
+        run: cargo build --locked --manifest-path crates/rustyrar-native/Cargo.toml
+
+      - name: Install desktop frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build desktop frontend (tsc + vite)
+        working-directory: desktop
+        run: npm run build
+
+      - name: Build Tauri desktop app (rustyrar-desktop)
+        run: cargo build --locked -p rustyrar-desktop
