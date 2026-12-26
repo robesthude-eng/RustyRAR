@@ -7,9 +7,9 @@ Written in Rust. <a href="#building-from-source">Build from source</a>.</p>
 
 <p align="center">
   <a href="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml"><img src="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml/badge.svg" alt="RAR CI status"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/Rust-Tauri%20v2-c2410c" alt="Built with Rust and Tauri v2">
-  <img src="https://img.shields.io/badge/license-MIT-c2410c" alt="MIT license">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-9a3412" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Rust-Tauri%20v2-9a3412" alt="Built with Rust and Tauri v2">
+  <img src="https://img.shields.io/badge/license-MIT-9a3412" alt="MIT license">
 </p>
 
 <p align="center">
