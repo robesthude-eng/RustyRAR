@@ -207,16 +207,18 @@ export function Empty({
   return (
     <div
       className={cn(
-        "flex flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center",
+        "flex flex-1 flex-col items-center justify-center gap-4 px-8 py-16 text-center",
         className,
       )}
     >
-      <div className="text-[var(--rr-text-subtle)] [&_svg]:size-8">{icon}</div>
-      <div className="flex flex-col gap-1">
-        <h2 className="text-[15px] font-semibold text-[var(--rr-text-muted)]">{title}</h2>
-        <p className="max-w-md text-[12px] text-[var(--rr-text-subtle)]">{description}</p>
+      <div className="flex size-16 items-center justify-center rounded-[var(--rr-r-12)] bg-[var(--rr-signal-wash)] text-[var(--rr-signal)] [&_svg]:size-8">
+        {icon}
       </div>
-      {actions ? <div className="flex flex-wrap items-center justify-center gap-2 pt-1">{actions}</div> : null}
+      <div className="flex flex-col gap-1.5">
+        <h2 className="text-[16px] font-semibold tracking-tight text-foreground">{title}</h2>
+        <p className="max-w-sm text-[13px] leading-relaxed text-[var(--rr-text-subtle)]">{description}</p>
+      </div>
+      {actions ? <div className="flex flex-wrap items-center justify-center gap-2 pt-2">{actions}</div> : null}
     </div>
   );
 }
