@@ -6,7 +6,7 @@
 Written in Rust. <a href="#building-from-source">Build from source</a>.</p>
 
 <p align="center">
-  <a href="https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml"><img src="https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml/badge.svg" alt="RAR CI status"></a>
+  <a href="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml"><img src="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml/badge.svg" alt="RAR CI status"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/Rust-Tauri%20v2-c2410c" alt="Built with Rust and Tauri v2">
   <img src="https://img.shields.io/badge/license-MIT-c2410c" alt="MIT license">
@@ -27,7 +27,7 @@ No release is published yet. Every push builds the Windows installer and binarie
 | **Installer (per-user, no admin)** | `RustyRAR-setup-windows-x64` artifact in the latest successful run |
 | **CLI and GUI binaries** | `rustyrar-windows-x64` artifact in the same run |
 
-[Open the RAR CI workflow](https://github.com/robesthude-eng/rustyrar-rar-create/actions/workflows/rar-ci.yml) → latest run → **Artifacts**. Artifacts need a GitHub login and expire after 30 days.
+[Open the RAR CI workflow](https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml) → latest run → **Artifacts**. Artifacts need a GitHub login and expire after 30 days.
 
 </div>
 
@@ -171,7 +171,7 @@ makensis "/DWINPTHREAD_DLL=C:\msys64\ucrt64\bin\libwinpthread-1.dll" scripts\ins
 
 ## Privacy
 
-RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/robesthude-eng/rustyrar-rar-create/releases/latest` for updates (and to download the installer when you click **Update now**). The updater verifies the SHA-256 checksum before it starts an installer.
+RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/robesthude-eng/RustyRAR/releases/latest` for updates (and to download the installer when you click **Update now**). The updater verifies the SHA-256 checksum before it starts an installer.
 
 ## Acknowledgements
 
@@ -179,5 +179,5 @@ UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://
 
 ## Author & License
 
-- **Author:** [robesthude-eng](https://github.com/robesthude-eng) — [robesthude-eng/rustyrar-rar-create](https://github.com/robesthude-eng/rustyrar-rar-create)
+- **Author:** [robesthude-eng](https://github.com/robesthude-eng) — [robesthude-eng/RustyRAR](https://github.com/robesthude-eng/RustyRAR)
 - **License:** MIT
