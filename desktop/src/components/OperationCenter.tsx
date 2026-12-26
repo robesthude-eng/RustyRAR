@@ -411,7 +411,7 @@ export function OperationCenter({
       ref={cardRef}
       role="status"
       aria-live="polite"
-      className="fixed right-4 bottom-9 z-40 w-[390px] max-w-[calc(100vw-32px)] rounded-[var(--rr-r-12)] border border-[var(--rr-line)] bg-[var(--rr-overlay)] p-3.5 shadow-[var(--rr-elev-float)]"
+      className="rr-glass-strong fixed right-4 bottom-9 z-40 w-[390px] max-w-[calc(100vw-32px)] rounded-[var(--rr-r-12)] p-3.5"
     >
       {isRunning ? (
         <div className="flex flex-col gap-2.5">
