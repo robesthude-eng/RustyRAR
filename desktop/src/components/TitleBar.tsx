@@ -60,7 +60,7 @@ export function TitleBar({
         if ((e.target as HTMLElement).closest("button, input")) return;
         windowControls.toggleMaximize();
       }}
-      className="flex h-12 shrink-0 items-center justify-between gap-3 px-2 select-none"
+      className="rr-glass flex h-12 shrink-0 items-center justify-between gap-3 border-b-0 px-2 select-none"
     >
       {/* Left: Brand + Explorer navigation */}
       <div className="flex items-center gap-1.5" data-tauri-drag-region>
@@ -108,7 +108,7 @@ export function TitleBar({
         </div>
       </div>
 
-      {/* Center: Arke-style quiet search box */}
+      {/* Center: quiet search box */}
       <div className="flex max-w-[460px] flex-1 items-center" data-tauri-drag-region>
         <div className="relative flex h-8 w-full items-center rounded-[var(--rr-r-8)] border border-[var(--rr-line)] bg-[var(--rr-wash)] transition-colors duration-[120ms] focus-within:border-[var(--rr-signal-line)] focus-within:bg-[var(--rr-surface)]">
           <Search
