@@ -99,6 +99,57 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Subtle grain overlay for warmth (Vault Copper) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+[data-theme="dark"] body::before,
+[data-theme="gray"] body::before {
+  opacity: 0.045;
+  mix-blend-mode: soft-light;
+}
+
+/* Liquid Glass (iOS-style) — restrained use */
+.rr-glass {
+  background: color-mix(in srgb, var(--rr-overlay) 72%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 8%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 12%, transparent),
+    0 4px 24px color-mix(in srgb, #000 12%, transparent);
+}
+
+.rr-glass-strong {
+  background: color-mix(in srgb, var(--rr-overlay) 82%, transparent);
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 10%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent),
+    0 8px 32px color-mix(in srgb, #000 18%, transparent);
+}
+
+[data-theme="dark"] .rr-glass,
+[data-theme="gray"] .rr-glass {
+  background: color-mix(in srgb, var(--rr-overlay) 55%, transparent);
+  border-color: color-mix(in srgb, #fff 6%, transparent);
+}
+
+[data-theme="dark"] .rr-glass-strong,
+[data-theme="gray"] .rr-glass-strong {
+  background: color-mix(in srgb, var(--rr-overlay) 68%, transparent);
 }
