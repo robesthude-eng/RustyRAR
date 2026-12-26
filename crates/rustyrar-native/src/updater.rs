@@ -67,52 +67,17 @@ fn is_newer(latest: &str, current: &str) -> bool {
 
 #[cfg(windows)]
 pub fn check_for_update() -> Result<UpdateInfo, String> {
-    // Prefer curl.exe (built into Windows 10+) — more reliable than Invoke-WebRequest.
-    let curl_out = Command::new("curl.exe")
-        .args([
-            "-fsSL",
-            "--max-time", "15",
-            "-H", "User-Agent: RustyRAR",
-            "-H", "Accept: application/vnd.github+json",
-            REPO_API_LATEST,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-
-    let raw = match curl_out {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
-        _ => {
-            // Fallback to PowerShell
-            let ps_script = format!(
-                "$ProgressPreference='SilentlyContinue'; \
-                 try {{ \
-                   $r = Invoke-RestMethod -Uri '{REPO_API_LATEST}' -Headers @{{'User-Agent'='RustyRAR';'Accept'='application/vnd.github+json'}} -TimeoutSec 15; \
-                   $r | ConvertTo-Json -Depth 10 -Compress \
-                 }} catch {{ Write-Error $_.Exception.Message; exit 1 }}"
-            );
-            let out = Command::new("powershell.exe")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map_err(|e| format!("failed to launch update check: {e}"))?;
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                return Err(format!("update check failed: {}", stderr.trim()));
-            }
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        }
-    };
-
+    let raw = fetch_latest_json()?;
     let trimmed = raw.trim().trim_start_matches('\u{feff}');
     if trimmed.is_empty() {
-        return Err("update check returned empty response".to_owned());
+        return Err("пустой ответ от сервера".to_owned());
     }
     let json: serde_json::Value =
-        serde_json::from_str(trimmed).map_err(|e| format!("invalid release metadata: {e}"))?;
+        serde_json::from_str(trimmed).map_err(|_| "не удалось разобрать ответ сервера".to_owned())?;
 
     let tag = json["tag_name"]
         .as_str()
-        .ok_or_else(|| "release tag missing".to_owned())?;
+        .ok_or_else(|| "тег релиза не найден".to_owned())?;
     let latest_version = tag.trim_start_matches('v').trim_start_matches('V').to_owned();
     let release_url = json["html_url"]
         .as_str()
@@ -128,9 +93,9 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
         for a in assets {
             if let Some(name) = a["name"].as_str() {
                 let lower = name.to_lowercase();
-                if lower == "sha256sums.txt" || lower == "sha256sums" {
+                if lower.contains("sha256") {
                     checksums_url = a["browser_download_url"].as_str().map(str::to_owned);
-                } else if lower.ends_with("-setup.exe") && lower.contains("windows") {
+                } else if lower.ends_with(".exe") && lower.contains("windows") {
                     if let Some(url) = a["browser_download_url"].as_str() {
                         installer_url = Some(url.to_owned());
                         installer_name = Some(name.to_owned());
@@ -155,6 +120,55 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
         installer_size,
         checksums_url,
     })
+}
+
+#[cfg(windows)]
+fn fetch_latest_json() -> Result<String, String> {
+    // Try curl.exe first
+    if let Ok(out) = Command::new("curl.exe")
+        .args([
+            "-fsSL",
+            "--max-time", "12",
+            "-H", "User-Agent: RustyRAR",
+            "-H", "Accept: application/vnd.github+json",
+            REPO_API_LATEST,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if out.status.success() && !out.stdout.is_empty() {
+            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+    }
+
+    // Fallback: PowerShell writing to a temp file (more reliable than stdout)
+    let tmp = std::env::temp_dir().join("rustyrar_update.json");
+    let tmp_str = tmp.display().to_string().replace('\\', "\\\\");
+    let ps = format!(
+        "$ProgressPreference='SilentlyContinue'; \
+         try {{ \
+           Invoke-RestMethod -Uri '{REPO_API_LATEST}' -Headers @{{'User-Agent'='RustyRAR'}} -TimeoutSec 12 | \
+           ConvertTo-Json -Depth 8 -Compress | \
+           Out-File -FilePath '{tmp_str}' -Encoding utf8; \
+           exit 0 \
+         }} catch {{ exit 1 }}"
+    );
+    let status = Command::new("powershell.exe")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|_| "не удалось запустить проверку".to_owned())?;
+
+    if !status.success() || !tmp.exists() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("не удалось связаться с GitHub".to_owned());
+    }
+    let content = std::fs::read_to_string(&tmp).unwrap_or_default();
+    let _ = std::fs::remove_file(&tmp);
+    if content.trim().is_empty() {
+        return Err("пустой ответ".to_owned());
+    }
+    Ok(content)
 }
 
 #[cfg(not(windows))]
