@@ -1,6 +1,6 @@
 # RustyRAR Design System (`MASTER.md`)
 
-Derived from **Arke** (`https://github.com/Koimsurai/Arke.git`) and tuned for high-density archive management in **Operate** mode.
+Own visual language for high-density archive management. Warm stone surfaces, burnished copper signal, restrained motion.
 
 ## 1. Visual Direction
 - **Product:** RustyRAR — cross-platform desktop archive explorer & multi-threaded compressor.
@@ -31,7 +31,7 @@ Derived from **Arke** (`https://github.com/Koimsurai/Arke.git`) and tuned for hi
 ```
 
 ## 3. Component & Motion Discipline
-- **Icons:** Arke-inspired flat multi-piece SVG file icons (`.zip`, `.rar`, `.7z`, `.tar`, `.gz`, `.zst`, folder, code, image, text, binary) + consistent 16px Lucide stroke-1.5 icons for UI controls.
+- **Icons:** Flat multi-piece SVG file icons (`.zip`, `.rar`, `.7z`, `.tar`, `.gz`, `.zst`, folder, code, image, text, binary) + consistent 16px Lucide stroke-1.5 icons for UI controls.
 - **Motion (GSAP + CSS):**
   - `FAST` (120ms) / `BASE` (180ms) `power2.out` / `cubic-bezier(0.22, 1, 0.36, 1)`.
   - Never animate row selection, keyboard navigation, sorting, or typing.
