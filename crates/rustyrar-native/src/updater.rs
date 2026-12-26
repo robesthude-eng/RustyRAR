@@ -67,26 +67,46 @@ fn is_newer(latest: &str, current: &str) -> bool {
 
 #[cfg(windows)]
 pub fn check_for_update() -> Result<UpdateInfo, String> {
-    let ps_script = format!(
-        "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); \
-         $ProgressPreference='SilentlyContinue'; \
-         $r=Invoke-WebRequest -Uri '{REPO_API_LATEST}' -Headers @{{'User-Agent'='RustyRAR';'Accept'='application/vnd.github+json'}} -UseBasicParsing -TimeoutSec 12; \
-         [Console]::Out.Write($r.Content)"
-    );
-
-    let out = Command::new("powershell.exe")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
+    // Prefer curl.exe (built into Windows 10+) — more reliable than Invoke-WebRequest.
+    let curl_out = Command::new("curl.exe")
+        .args([
+            "-fsSL",
+            "--max-time", "15",
+            "-H", "User-Agent: RustyRAR",
+            "-H", "Accept: application/vnd.github+json",
+            REPO_API_LATEST,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("failed to launch update check: {e}"))?;
+        .output();
 
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("update check failed: {}", stderr.trim()));
-    }
+    let raw = match curl_out {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+        _ => {
+            // Fallback to PowerShell
+            let ps_script = format!(
+                "$ProgressPreference='SilentlyContinue'; \
+                 try {{ \
+                   $r = Invoke-RestMethod -Uri '{REPO_API_LATEST}' -Headers @{{'User-Agent'='RustyRAR';'Accept'='application/vnd.github+json'}} -TimeoutSec 15; \
+                   $r | ConvertTo-Json -Depth 10 -Compress \
+                 }} catch {{ Write-Error $_.Exception.Message; exit 1 }}"
+            );
+            let out = Command::new("powershell.exe")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("failed to launch update check: {e}"))?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("update check failed: {}", stderr.trim()));
+            }
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        }
+    };
 
-    let raw = String::from_utf8_lossy(&out.stdout);
     let trimmed = raw.trim().trim_start_matches('\u{feff}');
+    if trimmed.is_empty() {
+        return Err("update check returned empty response".to_owned());
+    }
     let json: serde_json::Value =
         serde_json::from_str(trimmed).map_err(|e| format!("invalid release metadata: {e}"))?;
 
@@ -108,7 +128,7 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
         for a in assets {
             if let Some(name) = a["name"].as_str() {
                 let lower = name.to_lowercase();
-                if lower == CHECKSUMS_ASSET {
+                if lower == "sha256sums.txt" || lower == "sha256sums" {
                     checksums_url = a["browser_download_url"].as_str().map(str::to_owned);
                 } else if lower.ends_with("-setup.exe") && lower.contains("windows") {
                     if let Some(url) = a["browser_download_url"].as_str() {
