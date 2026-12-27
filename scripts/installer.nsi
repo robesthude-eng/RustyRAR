@@ -64,6 +64,8 @@ Section "!${APP_NAME} (Core Application)" SecCore
     File "/oname=libwinpthread-1.dll" "${WINPTHREAD_DLL}"
   !endif
   File "..\README.md"
+  ; A separate, newly named icon file also gets around the Windows icon cache
+  File "/oname=rustyrar.ico" "..\desktop\src-tauri\icons\icon.ico"
 
   SetOutPath "$INSTDIR\scripts"
   File "install-context-menu.ps1"
@@ -72,7 +74,7 @@ Section "!${APP_NAME} (Core Application)" SecCore
   ; Start Menu shortcuts
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\rustyrar.ico" 0
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
 
   ; Notify Windows Shell so taskbar, Start Menu, and Desktop icons refresh immediately
@@ -97,7 +99,7 @@ Section "!${APP_NAME} (Core Application)" SecCore
 SectionEnd
 
 Section "Desktop Shortcut" SecDesktop
-  CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\rustyrar.ico" 0
 SectionEnd
 
 Section "Windows Explorer Context Menu" SecContext
@@ -127,6 +129,7 @@ Section "Uninstall"
   Delete "$INSTDIR\rustyrar.exe"
   Delete "$INSTDIR\libwinpthread-1.dll"
   Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\rustyrar.ico"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$INSTDIR\scripts\install-context-menu.ps1"
   Delete "$INSTDIR\scripts\uninstall-context-menu.ps1"

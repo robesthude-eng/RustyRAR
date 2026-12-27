@@ -42,7 +42,17 @@ if [[ -f "$REPO_ROOT/target/release/bundle/dmg/RustyRAR.icns" ]]; then
 elif [[ -f "$REPO_ROOT/desktop/src-tauri/icons/128x128.png" ]]; then
   ICONSET="$(mktemp -d)/RustyRAR.iconset"
   mkdir -p "$ICONSET"
-  cp "$REPO_ROOT/desktop/src-tauri/icons/128x128.png" "$ICONSET/icon_128x128.png"
+  ICONS="$REPO_ROOT/desktop/src-tauri/icons"
+  cp "$ICONS/16x16.png"     "$ICONSET/icon_16x16.png"
+  cp "$ICONS/32x32.png"     "$ICONSET/icon_16x16@2x.png"
+  cp "$ICONS/32x32.png"     "$ICONSET/icon_32x32.png"
+  cp "$ICONS/64x64.png"     "$ICONSET/icon_32x32@2x.png"
+  cp "$ICONS/128x128.png"   "$ICONSET/icon_128x128.png"
+  cp "$ICONS/256x256.png"   "$ICONSET/icon_128x128@2x.png"
+  cp "$ICONS/256x256.png"   "$ICONSET/icon_256x256.png"
+  cp "$ICONS/512x512.png"   "$ICONSET/icon_256x256@2x.png"
+  cp "$ICONS/512x512.png"   "$ICONSET/icon_512x512.png"
+  cp "$ICONS/1024x1024.png" "$ICONSET/icon_512x512@2x.png"
   iconutil -c icns "$ICONSET" -o "$OUT_APP/Contents/Resources/RustyRAR.icns"
   rm -rf "$(dirname "$ICONSET")"
 fi

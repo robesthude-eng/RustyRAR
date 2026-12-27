@@ -204,6 +204,10 @@ pub fn trf(lang: Language, key: &str, args: &[&str]) -> String {
 }
 
 static ES: &[(&str, &str)] = &[
+    ("Expand all", "Expandir todo"),
+    ("Collapse all", "Contraer todo"),
+    ("Opening nested archive...", "Abriendo el archivo anidado..."),
+    ("Back to parent archive", "Volver al archivo principal"),
     ("File", "Archivo"),
     ("Commands", "Comandos"),
     ("Tools", "Herramientas"),
@@ -339,6 +343,10 @@ static ES: &[(&str, &str)] = &[
 ];
 
 static TR: &[(&str, &str)] = &[
+    ("Expand all", "Tümünü genişlet"),
+    ("Collapse all", "Tümünü daralt"),
+    ("Opening nested archive...", "İç arşiv açılıyor..."),
+    ("Back to parent archive", "Üst arşive dön"),
     ("File", "Dosya"),
     ("Commands", "Komutlar"),
     ("Tools", "Araçlar"),
@@ -474,6 +482,10 @@ static TR: &[(&str, &str)] = &[
 ];
 
 static DE: &[(&str, &str)] = &[
+    ("Expand all", "Alle ausklappen"),
+    ("Collapse all", "Alle einklappen"),
+    ("Opening nested archive...", "Verschachteltes Archiv wird geöffnet..."),
+    ("Back to parent archive", "Zurück zum übergeordneten Archiv"),
     ("File", "Datei"),
     ("Commands", "Befehle"),
     ("Tools", "Werkzeuge"),
@@ -609,6 +621,10 @@ static DE: &[(&str, &str)] = &[
 ];
 
 static FR: &[(&str, &str)] = &[
+    ("Expand all", "Tout développer"),
+    ("Collapse all", "Tout réduire"),
+    ("Opening nested archive...", "Ouverture de l'archive imbriquée..."),
+    ("Back to parent archive", "Retour à l'archive parente"),
     ("File", "Fichier"),
     ("Commands", "Commandes"),
     ("Tools", "Outils"),
@@ -744,6 +760,10 @@ static FR: &[(&str, &str)] = &[
 ];
 
 static PT: &[(&str, &str)] = &[
+    ("Expand all", "Expandir tudo"),
+    ("Collapse all", "Recolher tudo"),
+    ("Opening nested archive...", "Abrindo arquivo interno..."),
+    ("Back to parent archive", "Voltar ao arquivo principal"),
     ("File", "Arquivo"),
     ("Commands", "Comandos"),
     ("Tools", "Ferramentas"),
@@ -879,6 +899,10 @@ static PT: &[(&str, &str)] = &[
 ];
 
 static RU: &[(&str, &str)] = &[
+    ("Expand all", "Развернуть всё"),
+    ("Collapse all", "Свернуть всё"),
+    ("Opening nested archive...", "Открывается вложенный архив..."),
+    ("Back to parent archive", "Назад к внешнему архиву"),
     ("File", "Файл"),
     ("Commands", "Команды"),
     ("Tools", "Инструменты"),
@@ -1015,6 +1039,10 @@ static RU: &[(&str, &str)] = &[
 ];
 
 static ZH_HANT: &[(&str, &str)] = &[
+    ("Expand all", "全部展開"),
+    ("Collapse all", "全部收合"),
+    ("Opening nested archive...", "正在開啟內層壓縮檔..."),
+    ("Back to parent archive", "返回上層壓縮檔"),
     ("File", "檔案"),
     ("Commands", "命令"),
     ("Tools", "工具"),
@@ -1150,6 +1178,10 @@ static ZH_HANT: &[(&str, &str)] = &[
 ];
 
 static ZH_HANS: &[(&str, &str)] = &[
+    ("Expand all", "全部展开"),
+    ("Collapse all", "全部折叠"),
+    ("Opening nested archive...", "正在打开内层压缩包..."),
+    ("Back to parent archive", "返回上层压缩包"),
     ("File", "文件"),
     ("Commands", "命令"),
     ("Tools", "工具"),
@@ -1285,6 +1317,10 @@ static ZH_HANS: &[(&str, &str)] = &[
 ];
 
 static JA: &[(&str, &str)] = &[
+    ("Expand all", "すべて展開"),
+    ("Collapse all", "すべて折りたたむ"),
+    ("Opening nested archive...", "書庫内の書庫を開いています..."),
+    ("Back to parent archive", "元の書庫に戻る"),
     ("File", "ファイル"),
     ("Commands", "コマンド"),
     ("Tools", "ツール"),

@@ -4,6 +4,7 @@
 mod context_menu;
 mod dialogs;
 mod i18n;
+mod tree;
 #[cfg(target_os = "macos")]
 mod macos_open;
 #[cfg(windows)]
@@ -19,6 +20,9 @@ use rustyrar_core::{
     OperationSummary, ProgressTracker, RustyRarError, TestSummary,
 };
 use i18n::Language;
+use tree::{DisplayRow, RowCache};
+#[cfg(test)]
+use tree::normalize_archive_path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -26,9 +30,10 @@ use std::thread;
 const APP_TITLE: &str = "RustyRAR";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const GITHUB_URL: &str = "https://github.com/robesthude-eng/RustyRAR";
-const DEFAULT_ACCENT: Color32 = Color32::from_rgb(168, 162, 154); // Warm light gray / milky
+const DEFAULT_ACCENT: Color32 = Color32::from_rgb(184, 76, 27); // Vault Copper, same as the logo
 
 const ACCENT_PALETTE: &[(Color32, &str)] = &[
+    (DEFAULT_ACCENT, "Copper"),
     (Color32::from_rgb(168, 162, 154), "Milky"),
     (Color32::from_rgb(148, 163, 184), "Slate"),
     (Color32::from_rgb(120, 113, 108), "Stone"),
@@ -393,8 +398,14 @@ struct RustyRarApp {
     nav_history: Vec<String>,
     nav_pos: usize,
     /// Cached rows for current view (rebuilt only on change).
-    cached_rows: Vec<DisplayRow>,
-    cached_for: (String, String),
+    cache: RowCache,
+    /// Folders opened inline in the tree.
+    expanded: std::collections::BTreeSet<String>,
+    /// Archives opened from inside another archive: (parent, parent password, child).
+    archive_stack: Vec<(PathBuf, String, PathBuf)>,
+    /// Receives the path of a nested archive once it has been unpacked.
+    nested_rx: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
+    nested_dirs: Vec<PathBuf>,
     archive_password: String,
     last_op: Option<PasswordRetry>,
     password_prompt: Option<PasswordPrompt>,
@@ -491,8 +502,11 @@ impl RustyRarApp {
             current_dir: String::new(),
             nav_history: vec![String::new()],
             nav_pos: 0,
-            cached_rows: Vec::new(),
-            cached_for: (String::new(), String::new()),
+            cache: RowCache::default(),
+            expanded: Default::default(),
+            archive_stack: Vec::new(),
+            nested_rx: None,
+            nested_dirs: Vec::new(),
             archive_password: String::new(),
             last_op: None,
             password_prompt: None,
@@ -590,15 +604,19 @@ impl RustyRarApp {
         };
         if self.theme == ThemeMode::Dark {
             // Fluent-style elevation: base dark, elevated surfaces slightly lighter
-            visuals.panel_fill = Color32::from_rgb(28, 28, 32);
-            visuals.window_fill = Color32::from_rgba_unmultiplied(36, 36, 42, 230); // acrylic-like
-            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(32, 32, 38);
-            visuals.widgets.inactive.bg_fill = Color32::from_rgb(42, 42, 50);
-            visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 52, 62);
+            visuals.panel_fill = Color32::from_rgb(31, 27, 25);
+            visuals.window_fill = Color32::from_rgba_unmultiplied(42, 36, 33, 245); // acrylic-like
+            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(36, 31, 29);
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(52, 44, 40);
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(68, 56, 50);
             visuals.widgets.active.bg_fill = self.accent;
-            visuals.extreme_bg_color = Color32::from_rgb(20, 20, 24);
+            visuals.extreme_bg_color = Color32::from_rgb(23, 20, 18);
         }
         let [r, g, b, _] = self.accent.to_array();
+        if self.theme == ThemeMode::Light {
+            visuals.panel_fill = Color32::from_rgb(251, 249, 247);
+            visuals.window_fill = Color32::from_rgb(255, 255, 255);
+        }
         visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(r, g, b, 60);
         visuals.selection.stroke = Stroke::new(1.0, self.accent);
         // Softer geometry (Fluent: 4/8 px)
@@ -615,7 +633,89 @@ impl RustyRarApp {
         // A password typed for one archive must not be reused for the next one.
         self.archive_password.clear();
         self.password_prompt = None;
+        self.archive_stack.clear();
         self.open_with_current_password(path);
+    }
+
+    /// Unpacks an archive that lies inside the open one, then opens it.
+    fn open_nested(&mut self, entry: String) {
+        let Some(listing) = self.listing.as_ref() else {
+            return;
+        };
+        if self.nested_rx.is_some() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "rustyrar-nested-{}-{}",
+            std::process::id(),
+            self.nested_dirs.len()
+        ));
+        self.nested_dirs.push(dir.clone());
+        let options = ExtractOptions {
+            archive_path: listing.archive_path.clone(),
+            target: ExtractTarget::Custom(dir.clone()),
+            password: (!self.archive_password.is_empty()).then(|| self.archive_password.clone()),
+            selected_entries: vec![entry.clone()],
+            overwrite: true,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.nested_rx = Some(rx);
+        self.toast = Some(i18n::tr(self.language, "Opening nested archive...").to_owned());
+        thread::spawn(move || {
+            let tracker = ProgressTracker::new("extract", 0, 0, |_| {});
+            let result = extract_archive(&options, 0, &tracker, &CancelToken::new())
+                .map(|_| dir.join(&entry))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn poll_nested(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.nested_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(child)) => {
+                self.nested_rx = None;
+                if let Some(parent) = self.listing.as_ref().map(|l| l.archive_path.clone()) {
+                    let password = std::mem::take(&mut self.archive_password);
+                    self.archive_stack.push((parent, password, child.clone()));
+                    self.filter.clear();
+                    self.open_with_current_password(child);
+                }
+            }
+            Ok(Err(e)) => {
+                self.nested_rx = None;
+                self.last_error = Some(e);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.nested_rx = None,
+        }
+    }
+
+    /// True while the open archive was reached from inside another one.
+    fn in_nested_archive(&self) -> bool {
+        matches!(
+            (self.archive_stack.last(), self.listing.as_ref()),
+            (Some((_, _, child)), Some(l)) if *child == l.archive_path
+        )
+    }
+
+    fn leave_nested(&mut self) {
+        if let Some((parent, password, _)) = self.archive_stack.pop() {
+            self.archive_password = password;
+            self.filter.clear();
+            self.open_with_current_password(parent);
+        }
+    }
+
+    fn toggle_folder(&mut self, path: String) {
+        if !self.expanded.remove(&path) {
+            self.expanded.insert(path);
+        }
+        self.cache.invalidate();
     }
 
     /// Shows the error, or asks for the password if that is what went wrong.
@@ -709,7 +809,8 @@ impl RustyRarApp {
                 self.current_dir.clear();
                 self.nav_history = vec![String::new()];
                 self.nav_pos = 0;
-                self.cached_rows.clear();
+                self.cache.invalidate();
+                self.expanded.clear();
                 self.selected.clear();
                 self.select_anchor = None;
                 self.last_error = None;
@@ -748,7 +849,7 @@ impl RustyRarApp {
         self.current_dir = dir;
         self.selected.clear();
         self.select_anchor = None;
-        self.cached_rows.clear();
+        self.cache.invalidate();
     }
 
     fn nav_back(&mut self) {
@@ -757,7 +858,7 @@ impl RustyRarApp {
             self.current_dir = self.nav_history[self.nav_pos].clone();
             self.selected.clear();
             self.select_anchor = None;
-            self.cached_rows.clear();
+            self.cache.invalidate();
         }
     }
 
@@ -767,7 +868,7 @@ impl RustyRarApp {
             self.current_dir = self.nav_history[self.nav_pos].clone();
             self.selected.clear();
             self.select_anchor = None;
-            self.cached_rows.clear();
+            self.cache.invalidate();
         }
     }
 
@@ -779,10 +880,17 @@ impl RustyRarApp {
     fn start_extract(
         &mut self,
         archive_path: PathBuf,
-        target: ExtractTarget,
+        mut target: ExtractTarget,
         selected_entries: Vec<String>,
         overwrite: bool,
     ) {
+        // A nested archive lives in a temporary folder that is deleted on exit, so
+        // "here" must mean next to the outermost archive the user really opened.
+        if let Some((outer, _, _)) = self.archive_stack.first() {
+            if self.archive_stack.iter().any(|(_, _, child)| *child == archive_path) {
+                target = outside_temp(target, outer, &archive_path);
+            }
+        }
         self.last_op = Some(PasswordRetry::Extract {
             archive: archive_path.clone(),
             target: target.clone(),
@@ -1436,14 +1544,14 @@ impl RustyRarApp {
         let has_listing = self.listing.is_some();
         let dark = self.theme == ThemeMode::Dark;
         let chrome_bg = if dark {
-            Color32::from_rgb(24, 24, 28)
+            Color32::from_rgb(24, 21, 19)
         } else {
-            Color32::from_rgb(246, 246, 246)
+            Color32::from_rgb(246, 243, 239)
         };
         let border_col = if dark {
-            Color32::from_rgb(48, 50, 56)
+            Color32::from_rgb(58, 50, 45)
         } else {
-            Color32::from_rgb(212, 212, 216)
+            Color32::from_rgb(222, 214, 206)
         };
 
         // 1. Classic WinRAR Menu Bar
@@ -1510,7 +1618,7 @@ impl RustyRarApp {
                             self.current_dir.clear();
                             self.nav_history = vec![String::new()];
                             self.nav_pos = 0;
-                            self.cached_rows.clear();
+                            self.cache.invalidate();
                             self.filter.clear();
                             self.selected.clear();
                             self.select_anchor = None;
@@ -1624,6 +1732,24 @@ impl RustyRarApp {
                         let can_back = self.nav_pos > 0;
                         let can_fwd = self.nav_pos + 1 < self.nav_history.len();
                         let can_up = !self.current_dir.is_empty();
+                        if self.in_nested_archive()
+                            && ui
+                                .button("⮪")
+                                .on_hover_text(i18n::tr(self.language, "Back to parent archive"))
+                                .clicked()
+                        {
+                            self.leave_nested();
+                        }
+                        if ui.button("⊞").on_hover_text(i18n::tr(self.language, "Expand all")).clicked() {
+                            if let Some(l) = &self.listing {
+                                self.expanded = tree::all_folders(&l.entries);
+                                self.cache.invalidate();
+                            }
+                        }
+                        if ui.button("⊟").on_hover_text(i18n::tr(self.language, "Collapse all")).clicked() {
+                            self.expanded.clear();
+                            self.cache.invalidate();
+                        }
                         if ui.add_enabled(can_back, egui::Button::new("◀")).on_hover_text("Back").clicked() {
                             self.nav_back();
                         }
@@ -1772,16 +1898,14 @@ impl RustyRarApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.listing.is_some() {
                 let filter_lower = self.filter.trim().to_lowercase();
-                let cache_key = (self.current_dir.clone(), filter_lower.clone());
-                if self.cached_for != cache_key {
-                    if let Some(listing) = self.listing.as_ref() {
-                        self.cached_rows = build_dir_view(&listing.entries, &self.current_dir, &filter_lower);
-                    }
-                    self.cached_for = cache_key;
+                if let Some(listing) = self.listing.as_ref() {
+                    self.cache.refresh(&listing.entries, &self.current_dir, &filter_lower, &self.expanded);
                 }
                 let show_up = filter_lower.is_empty() && !self.current_dir.is_empty();
-                let rows = &self.cached_rows;
+                let rows = &self.cache.rows;
                 let mut navigate_to: Option<String> = None;
+                let mut toggle_folder: Option<String> = None;
+                let mut nested: Option<String> = None;
                 let mut menu_extract_here = false;
                 let mut menu_extract_to = false;
 
@@ -1813,6 +1937,31 @@ impl RustyRarApp {
                     }
                 }
 
+                // Right/Left open and close a folder, Enter opens a folder or a nested archive.
+                if !ctx.wants_keyboard_input() {
+                    let (right, left, enter) = ctx.input(|i| {
+                        (
+                            i.key_pressed(egui::Key::ArrowRight),
+                            i.key_pressed(egui::Key::ArrowLeft),
+                            i.key_pressed(egui::Key::Enter),
+                        )
+                    });
+                    let current = rows
+                        .iter()
+                        .find(|r| Some(&r.full_path) == self.select_anchor.as_ref());
+                    if let Some(row) = current {
+                        let open = self.expanded.contains(&row.full_path);
+                        if row.is_dir && ((right && !open) || (left && open)) {
+                            toggle_folder = Some(row.full_path.clone());
+                        }
+                        if enter && row.is_dir {
+                            navigate_to = Some(row.full_path.clone());
+                        } else if enter && is_nested_archive(&row.full_path) {
+                            nested = Some(row.full_path.clone());
+                        }
+                    }
+                }
+
                 let folder_color = if self.theme == ThemeMode::Dark {
                     Color32::from_rgb(245, 190, 65)
                 } else {
@@ -1823,7 +1972,7 @@ impl RustyRarApp {
                     .id_salt(("entries_scroll", &self.current_dir))
                     .auto_shrink([false; 2])
                     .show(ui, |ui| {
-                    const ROW_H: f32 = 20.0;
+                    const ROW_H: f32 = 28.0;
                     let col_sizes = [82.0_f32, 92.0, 78.0, 56.0, 124.0, 88.0];
                     let fixed_w: f32 = col_sizes.iter().sum();
                     let table_w = (ui.available_width() - 10.0).max(fixed_w + 160.0);
@@ -1886,6 +2035,14 @@ impl RustyRarApp {
                             }
 
                             for (idx, row) in rows.iter().enumerate() {
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(table_w, ROW_H),
+                                    egui::Sense::click(),
+                                );
+                                // Only visible rows are painted, so "Expand all" stays fast.
+                                if !ui.is_rect_visible(rect) {
+                                    continue;
+                                }
                                 let lock = if row.encrypted { " 🔒" } else { "" };
                                 let ext_type = if row.is_dir {
                                     i18n::tr(self.language, "File folder").to_owned()
@@ -1917,10 +2074,6 @@ impl RustyRarApp {
                                     row.method.clone().unwrap_or_default(),
                                 ];
 
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    Vec2::new(table_w, ROW_H),
-                                    egui::Sense::click(),
-                                );
                                 let is_sel = self.selected.contains(&row.full_path);
                                 let bg = if is_sel {
                                     Some(sel_fill)
@@ -1934,13 +2087,30 @@ impl RustyRarApp {
                                 }
 
                                 let painter = ui.painter().clone();
-                                let name_txt = if row.is_dir {
-                                    format!("📁 {}{lock}", row.display_name)
+                                let name_txt = format!("{}{lock}", row.display_name);
+                                let indent = if filter_lower.is_empty() {
+                                    row.depth.min(20) as f32 * 18.0
                                 } else {
-                                    format!("📄 {}{lock}", row.display_name)
+                                    0.0
                                 };
+                                let left = rect.left() + 6.0 + indent;
+                                let chevron = egui::Rect::from_center_size(
+                                    egui::pos2(left + 7.0, rect.center().y),
+                                    Vec2::new(18.0, ROW_H),
+                                );
+                                let can_expand = row.is_dir && filter_lower.is_empty();
+                                if can_expand {
+                                    paint_chevron(&painter, chevron.center(), self.expanded.contains(&row.full_path), weak_col);
+                                }
+                                let icon_pos = egui::pos2(left + 26.0, rect.center().y);
+                                if row.is_dir {
+                                    paint_folder(&painter, icon_pos, folder_color);
+                                } else {
+                                    let archive = is_nested_archive(&row.full_path);
+                                    paint_file(&painter, icon_pos, if archive { self.accent } else { weak_col }, archive);
+                                }
                                 let name_rect = egui::Rect::from_min_max(
-                                    egui::pos2(rect.left() + 6.0, rect.top()),
+                                    egui::pos2(left + 40.0, rect.top()),
                                     egui::pos2(rect.left() + 6.0 + name_w, rect.bottom()),
                                 );
                                 let name_clip = name_rect.intersect(painter.clip_rect());
@@ -1949,7 +2119,7 @@ impl RustyRarApp {
                                     egui::Align2::LEFT_CENTER,
                                     name_txt,
                                     font.clone(),
-                                    if row.is_dir { folder_color } else { text_col },
+                                    text_col,
                                 );
 
                                 let mut col_x = rect.left() + 6.0 + name_w;
@@ -1972,7 +2142,11 @@ impl RustyRarApp {
                                 if resp.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                 }
-                                if resp.clicked() || resp.secondary_clicked() {
+                                let on_chevron = can_expand
+                                    && resp.interact_pointer_pos().is_some_and(|p| chevron.contains(p));
+                                if on_chevron && resp.clicked() {
+                                    toggle_folder = Some(row.full_path.clone());
+                                } else if resp.clicked() || resp.secondary_clicked() {
                                     let (shift, toggle) = ui.input(|i| {
                                         (
                                             i.modifiers.shift,
@@ -1996,8 +2170,12 @@ impl RustyRarApp {
                                     self.drag_out_active = true;
                                     self.drag_out_start = resp.interact_pointer_pos();
                                 }
-                                if row.is_dir && resp.double_clicked() {
-                                    navigate_to = Some(row.full_path.clone());
+                                if resp.double_clicked() && !on_chevron {
+                                    if row.is_dir {
+                                        navigate_to = Some(row.full_path.clone());
+                                    } else if is_nested_archive(&row.full_path) {
+                                        nested = Some(row.full_path.clone());
+                                    }
                                 }
                                 resp.context_menu(|ui| {
                                     if ui
@@ -2035,6 +2213,12 @@ impl RustyRarApp {
                     }
                 }
 
+                if let Some(path) = toggle_folder {
+                    self.toggle_folder(path);
+                }
+                if let Some(entry) = nested {
+                    self.open_nested(entry);
+                }
                 if let Some(next_dir) = navigate_to {
                     self.navigate_to(next_dir);
                 }
@@ -2070,7 +2254,7 @@ impl RustyRarApp {
                 ui.vertical_centered(|ui| {
                     ui.add_space(120.0);
                     if let Some(tex) = &self.logo_tex {
-                        ui.image((tex.id(), Vec2::splat(96.0)));
+                        ui.image((tex.id(), Vec2::splat(128.0)));
                     }
                     ui.add_space(14.0);
                     ui.heading(RichText::new(i18n::tr(self.language, "Drop an archive here to open")).size(22.0).strong());
@@ -2383,6 +2567,7 @@ impl RustyRarApp {
 
 impl eframe::App for RustyRarApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_nested(ctx);
         self.apply_theme(ctx);
         self.poll_shared();
         #[cfg(target_os = "macos")]
@@ -2441,25 +2626,55 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-#[derive(Debug, Clone)]
-struct DisplayRow {
-    display_name: String,
-    full_path: String,
-    is_dir: bool,
-    size: u64,
-    compressed_size: Option<u64>,
-    ratio: Option<f64>,
-    modified: Option<String>,
-    method: Option<String>,
-    encrypted: bool,
+fn outside_temp(
+    target: ExtractTarget,
+    outer: &std::path::Path,
+    inner: &std::path::Path,
+) -> ExtractTarget {
+    let beside = outer.parent().map(PathBuf::from).unwrap_or_default();
+    match target {
+        ExtractTarget::Here => ExtractTarget::Custom(beside),
+        ExtractTarget::ToFolder => {
+            ExtractTarget::Custom(beside.join(rustyrar_core::archive_folder_stem(inner)))
+        }
+        custom => custom,
+    }
 }
 
-fn normalize_archive_path(path: &str) -> String {
-    path.replace('\\', "/")
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("/")
+/// Archive types that can be browsed when they lie inside another archive.
+fn is_nested_archive(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.zst"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+fn paint_chevron(p: &egui::Painter, c: egui::Pos2, open: bool, color: Color32) {
+    let pts = if open {
+        [Vec2::new(-4.0, -2.0), Vec2::new(0.0, 2.5), Vec2::new(4.0, -2.0)]
+    } else {
+        [Vec2::new(-2.0, -4.0), Vec2::new(2.5, 0.0), Vec2::new(-2.0, 4.0)]
+    };
+    p.add(egui::Shape::line(pts.iter().map(|v| c + *v).collect(), Stroke::new(1.6_f32, color)));
+}
+
+fn paint_folder(p: &egui::Painter, c: egui::Pos2, color: Color32) {
+    let tab = egui::Rect::from_min_size(c + Vec2::new(-8.0, -7.0), Vec2::new(7.0, 5.0));
+    let body = egui::Rect::from_min_size(c + Vec2::new(-8.0, -4.5), Vec2::new(16.0, 11.5));
+    p.rect_filled(tab, Rounding::same(1.5), color);
+    p.rect_filled(body, Rounding::same(2.0), color);
+}
+
+fn paint_file(p: &egui::Painter, c: egui::Pos2, color: Color32, archive: bool) {
+    let page = egui::Rect::from_center_size(c, Vec2::new(12.0, 15.0));
+    p.rect_stroke(page, Rounding::same(2.0), Stroke::new(1.3_f32, color));
+    if archive {
+        // A zipper down the middle marks an archive.
+        for i in 0..4 {
+            let dot = c + Vec2::new(if i % 2 == 0 { -1.0 } else { 1.0 }, -5.0 + i as f32 * 3.0);
+            p.rect_filled(egui::Rect::from_center_size(dot, Vec2::splat(2.0)), Rounding::ZERO, color);
+        }
+    }
 }
 
 fn parent_dir(current_dir: &str) -> String {
@@ -2523,116 +2738,9 @@ fn move_row_selection(
     }
 }
 
+#[cfg(test)]
 fn build_dir_view(entries: &[ArchiveEntry], current_dir: &str, filter_lower: &str) -> Vec<DisplayRow> {
-    if !filter_lower.is_empty() {
-        let mut out: Vec<DisplayRow> = entries
-            .iter()
-            .filter(|e| e.path.to_lowercase().contains(filter_lower))
-            .map(|e| {
-                let norm = normalize_archive_path(&e.path);
-                DisplayRow {
-                    display_name: norm.clone(),
-                    full_path: norm,
-                    is_dir: e.is_dir,
-                    size: e.size,
-                    compressed_size: e.compressed_size,
-                    ratio: e.ratio,
-                    modified: e.modified.clone(),
-                    method: e.method.clone(),
-                    encrypted: e.encrypted,
-                }
-            })
-            .collect();
-        out.sort_by(|a, b| {
-            b.is_dir
-                .cmp(&a.is_dir)
-                .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
-        });
-        return out;
-    }
-
-    let prefix = if current_dir.is_empty() {
-        String::new()
-    } else {
-        format!("{current_dir}/")
-    };
-
-    let mut folders: std::collections::BTreeMap<String, DisplayRow> =
-        std::collections::BTreeMap::new();
-    let mut files: Vec<DisplayRow> = Vec::new();
-
-    for e in entries {
-        let norm = normalize_archive_path(&e.path);
-        if norm.is_empty() {
-            continue;
-        }
-        let rest = if prefix.is_empty() {
-            norm.as_str()
-        } else if let Some(r) = norm.strip_prefix(&prefix) {
-            r
-        } else {
-            continue;
-        };
-        if rest.is_empty() {
-            continue;
-        }
-
-        if let Some((dir_name, _)) = rest.split_once('/') {
-            let full = if prefix.is_empty() {
-                dir_name.to_owned()
-            } else {
-                format!("{prefix}{dir_name}")
-            };
-            folders.entry(dir_name.to_lowercase()).or_insert_with(|| DisplayRow {
-                display_name: dir_name.to_owned(),
-                full_path: full,
-                is_dir: true,
-                size: 0,
-                compressed_size: None,
-                ratio: None,
-                modified: None,
-                method: None,
-                encrypted: false,
-            });
-        } else if e.is_dir {
-            let full = if prefix.is_empty() {
-                rest.to_owned()
-            } else {
-                format!("{prefix}{rest}")
-            };
-            let entry = folders.entry(rest.to_lowercase()).or_insert_with(|| DisplayRow {
-                display_name: rest.to_owned(),
-                full_path: full.clone(),
-                is_dir: true,
-                size: 0,
-                compressed_size: None,
-                ratio: None,
-                modified: None,
-                method: None,
-                encrypted: e.encrypted,
-            });
-            entry.modified = e.modified.clone().or_else(|| entry.modified.clone());
-            entry.method = e.method.clone().or_else(|| entry.method.clone());
-            entry.encrypted |= e.encrypted;
-        } else {
-            files.push(DisplayRow {
-                display_name: rest.to_owned(),
-                full_path: norm,
-                is_dir: false,
-                size: e.size,
-                compressed_size: e.compressed_size,
-                ratio: e.ratio,
-                modified: e.modified.clone(),
-                method: e.method.clone(),
-                encrypted: e.encrypted,
-            });
-        }
-    }
-
-    let mut out: Vec<DisplayRow> = folders.into_values().collect();
-    files.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
-    out.extend(files);
-    out
+    tree::build_rows(entries, current_dir, filter_lower, &Default::default())
 }
 
 #[cfg(test)]
@@ -2764,5 +2872,13 @@ mod dir_view_tests {
         let rows = build_dir_view(&entries, "TryLook.app", "icon");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].display_name, "TryLook.app/Contents/Resources/icon.icns");
+    }
+}
+
+impl Drop for RustyRarApp {
+    fn drop(&mut self) {
+        for dir in &self.nested_dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
