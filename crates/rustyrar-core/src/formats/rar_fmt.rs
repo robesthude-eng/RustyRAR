@@ -1,18 +1,22 @@
-use std::ffi::{CStr, CString};
+use rar_rs::{
+    ArchiveVersion, ArchiveWriter, CompressionLevel as RarLevel, EntryWriteOptions,
+    RecoveryOptions, SolidMode, WriterOptions,
+};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
-use std::path::PathBuf;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
+use std::ffi::{CStr, CString};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::os::raw::{c_char, c_int};
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use rar_rs::{ArchiveVersion, ArchiveWriter, CompressionLevel as RarLevel, EntryWriteOptions, RecoveryOptions, SolidMode, WriterOptions};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use unrar_sys as sys;
 
+use crate::RustyRarError;
 use crate::formats::{build_listing, collect_input_items, make_entry, matches_selection};
 use crate::model::{
     ArchiveFormat, ArchiveListing, CompressionLevel, OperationSummary, PreviewContent, RarOptions,
@@ -21,24 +25,24 @@ use crate::model::{
 use crate::preview::build_preview;
 use crate::progress::{CancelToken, ProgressTracker};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
-use crate::RustyRarError;
 
 pub fn list_rar(path: &Path, password: Option<&str>) -> Result<ArchiveListing, RustyRarError> {
     let mut entries = Vec::new();
     walk_rar_archive(path, password, |handle, meta| {
         if let Ok(norm) = normalize_archive_entry_path(&meta.raw_name)
-            && !norm.is_empty() {
-                entries.push(make_entry(
-                    &norm,
-                    meta.is_dir,
-                    meta.unpacked_size,
-                    None,
-                    format_dos_time(meta.file_time),
-                    meta.encrypted,
-                    Some("RAR".to_owned()),
-                    Some(meta.file_crc),
-                )?);
-            }
+            && !norm.is_empty()
+        {
+            entries.push(make_entry(
+                &norm,
+                meta.is_dir,
+                meta.unpacked_size,
+                None,
+                format_dos_time(meta.file_time),
+                meta.encrypted,
+                Some("RAR".to_owned()),
+                Some(meta.file_crc),
+            )?);
+        }
         skip_entry(handle)
     })?;
     build_listing(path, ArchiveFormat::Rar, entries)
@@ -88,10 +92,11 @@ extern "C" fn stream_callback(
     }
     let data = unsafe { std::slice::from_raw_parts(p1 as *const u8, p2 as usize) };
     if let Some(out) = sink.writer.as_mut()
-        && let Err(err) = out.write_all(data) {
-            sink.failed = Some(err.to_string());
-            return -1;
-        }
+        && let Err(err) = out.write_all(data)
+    {
+        sink.failed = Some(err.to_string());
+        return -1;
+    }
     if let Some(buf) = sink.collect.as_mut() {
         buf.extend_from_slice(data);
     }
@@ -102,7 +107,10 @@ extern "C" fn stream_callback(
 
 /// Unpacks the entry that the last header call selected, and streams the data to the sink.
 /// Test mode verifies the CRC and hands every block to the callback, so no buffer is built.
-fn process_entry(handle: *const sys::Handle, sink: &mut StreamSink<'_>) -> Result<(), RustyRarError> {
+fn process_entry(
+    handle: *const sys::Handle,
+    sink: &mut StreamSink<'_>,
+) -> Result<(), RustyRarError> {
     let user = sink as *mut StreamSink<'_> as sys::LPARAM;
     let code = unsafe {
         sys::RARSetCallback(handle, Some(stream_callback), user);
@@ -229,7 +237,11 @@ fn read_narrow_name(p: sys::LPARAM) -> Option<String> {
         return None;
     }
     // SAFETY: UnRAR passes a NUL-terminated narrow string.
-    Some(unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+    Some(
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// Callback installed while walking headers, so multi-volume sets open correctly.
@@ -503,7 +515,9 @@ pub fn preview_rar(
         let cancel = CancelToken::new();
         let mut sink = StreamSink {
             volume_dir: &volume_dir,
-            collect: Some(Vec::with_capacity(meta.unpacked_size.min(4 * 1024 * 1024) as usize)),
+            collect: Some(Vec::with_capacity(
+                meta.unpacked_size.min(4 * 1024 * 1024) as usize
+            )),
             tracker: &tracker,
             cancel: &cancel,
             writer: None,
@@ -543,7 +557,9 @@ pub fn create_rar(
         CompressionLevel::Maximum => 5,
     });
     let rar_level = RarLevel::try_from(level_value).map_err(|_| {
-        RustyRarError::InvalidInput(format!("RAR compression level must be 0..=5, got {level_value}"))
+        RustyRarError::InvalidInput(format!(
+            "RAR compression level must be 0..=5, got {level_value}"
+        ))
     })?;
 
     if let Some(parent) = output_path.parent() {
@@ -612,7 +628,8 @@ pub fn create_rar(
         });
 
         let result = (|| -> Result<rar_rs::WriteReport, RustyRarError> {
-            let mut writer = ArchiveWriter::create_with(output_path, options).map_err(map_writer_error)?;
+            let mut writer =
+                ArchiveWriter::create_with(output_path, options).map_err(map_writer_error)?;
             for item in &items {
                 cancel.check()?;
                 tracker.set_current_file(&item.archive_path);
@@ -621,7 +638,10 @@ pub fn create_rar(
                         .add_directory_as(&item.disk_path, &item.archive_path)
                         .map_err(map_writer_error)?;
                 } else {
-                    member_last.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    member_last
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clear();
                     item_reported.store(0, Ordering::Relaxed);
                     writer
                         .add_path_as_with(&item.disk_path, &item.archive_path, entry_options)
@@ -656,11 +676,12 @@ pub fn create_rar(
 /// Checks RAR options before any file is written, with messages the user can act on.
 fn validate_rar_options(rar: &RarOptions, password: Option<&str>) -> Result<(), RustyRarError> {
     if let Some(level) = rar.level
-        && level > 5 {
-            return Err(RustyRarError::InvalidInput(format!(
-                "RAR compression level must be 0..=5, got {level}"
-            )));
-        }
+        && level > 5
+    {
+        return Err(RustyRarError::InvalidInput(format!(
+            "RAR compression level must be 0..=5, got {level}"
+        )));
+    }
     if rar.recovery_percent > 100 {
         return Err(RustyRarError::InvalidInput(format!(
             "recovery record must be 0..=100 percent, got {}",

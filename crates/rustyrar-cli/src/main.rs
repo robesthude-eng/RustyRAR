@@ -249,7 +249,10 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
                     listing.folder_count,
                     human_bytes(listing.total_uncompressed)
                 );
-                println!("{:<12} {:<12} {:<8} {:<5} Path", "Size", "Packed", "Ratio", "Enc");
+                println!(
+                    "{:<12} {:<12} {:<8} {:<5} Path",
+                    "Size", "Packed", "Ratio", "Enc"
+                );
                 for e in listing.entries {
                     let size = if e.is_dir {
                         "<DIR>".to_owned()

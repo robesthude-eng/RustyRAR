@@ -1,183 +1,112 @@
-<p align="center"><img src=".github/assets/logo.png" width="104" alt="RustyRAR logo"></p>
-
-<h1 align="center">RustyRAR</h1>
-
-<p align="center"><b>A fast, memory-safe archive manager for Windows and Linux.</b><br>
-Written in Rust. <a href="#building-from-source">Build from source</a>.</p>
-
 <p align="center">
-  <a href="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml"><img src="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml/badge.svg" alt="RAR CI status"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-9a3412" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/Rust-Tauri%20v2-9a3412" alt="Built with Rust and Tauri v2">
-  <img src="https://img.shields.io/badge/license-MIT-9a3412" alt="MIT license">
+  <img src=".github/assets/logo.png" alt="RustyRAR logo" width="120">
 </p>
 
-<p align="center">
-  <img src=".github/assets/hero.png" alt="RustyRAR browsing a ZIP archive with compression ratios, archive scope filters, and action toolbar">
-</p>
+# RustyRAR
 
-<div align="center">
+A free archive manager for Windows, Linux and macOS, written in Rust.
+It creates **RAR5** archives without WinRAR, and has no ads or telemetry.
 
-### Download
+[![CI](https://github.com/robesthude-eng/RustyRAR/actions/workflows/ci.yml/badge.svg)](https://github.com/robesthude-eng/RustyRAR/actions/workflows/ci.yml)
+[![Security](https://github.com/robesthude-eng/RustyRAR/actions/workflows/security.yml/badge.svg)](https://github.com/robesthude-eng/RustyRAR/actions/workflows/security.yml)
 
-No release is published yet. Every push builds the Windows installer and binaries in CI.
+![RustyRAR browsing an archive](.github/assets/hero.png)
 
-| | Windows x64 |
+## Download
+
+Get the installer, portable zip or macOS image from
+[Releases](https://github.com/robesthude-eng/RustyRAR/releases).
+If the page is empty, no release has been published yet: build from source.
+
+| Platform | State |
 | --- | --- |
-| **Installer (per-user, no admin)** | `RustyRAR-setup-windows-x64` artifact in the latest successful run |
-| **CLI and GUI binaries** | `rustyrar-windows-x64` artifact in the same run |
+| Windows 10/11 x64 | Installer and portable zip, Explorer context menu, one-click update |
+| macOS | DMG with Finder extension; not notarized, so Gatekeeper warns on first start |
+| Linux (Wayland, X11) | Build from source |
 
-[Open the RAR CI workflow](https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml) → latest run → **Artifacts**. Artifacts need a GitHub login and expire after 30 days.
+## Formats
 
-</div>
+| Format | Browse and extract | Create | Password on create |
+| --- | --- | --- | --- |
+| ZIP, 7Z | Yes | Yes | AES-256 |
+| RAR | Yes | Yes (RAR5) | Yes, including file names |
+| TAR, TAR.GZ, TAR.ZST, GZ, ZST | Yes | Yes | No |
 
-> [!IMPORTANT]
-> The installer runs per-user without requiring administrator privileges, adds Start Menu shortcuts, registers **"Open with RustyRAR"** in Windows Explorer, and supports **in-app one-click updates**.
+RAR notes:
 
-<table align="center">
-  <tr>
-    <td align="center" width="25%"><h3>8+</h3>archive formats<br><sub>ZIP, RAR, 7Z, TAR, GZ, ZST</sub></td>
-    <td align="center" width="25%"><h3>1 MB</h3>buffered ZIP I/O<br><sub>+ Rayon & multi-threaded Zstd</sub></td>
-    <td align="center" width="25%"><h3>AES-256</h3>encrypted archives<br><sub>create & extract safely</sub></td>
-    <td align="center" width="25%"><h3>0</h3>ads, popups, or telemetry<br><sub>free and open source</sub></td>
-  </tr>
-</table>
+- Creation uses [rar-rs](https://crates.io/crates/rar-rs): levels 0–5, solid
+  mode, volumes, recovery record, repair. Reading uses the UnRAR library.
+- Created archives are verified with UnRAR and libarchive, not yet with WinRAR.
+- RAR and WinRAR are trademarks of RARLAB. This project is not affiliated with it.
 
-## Standalone Extraction Box
+## Command line
 
-Right-click any archive in Windows Explorer and choose **Extract Here**, **Extract to Folder**, or **Compress with RustyRAR** to launch a compact, WinRAR-style progress box without opening the full window — complete with **Elapsed time**, **Time left (ETA)**, live **Speed**, **Background**, **Pause / Resume**, and **Cancel**.
-
-<p align="center">
-  <img src=".github/assets/extract-box.png" width="44%" alt="RustyRAR standalone compact extraction progress window">
-  &nbsp;&nbsp;
-  <img src=".github/assets/extract-done.png" width="44%" alt="RustyRAR standalone extraction completed window">
-</p>
-
-## Why RustyRAR
-
-- **Clean, non-freezing UI.** Compression, extraction, previews, and integrity checks run off the UI thread with instant **Pause / Resume** and cooperative **Cancel**.
-- **Built-in one-click updates.** RustyRAR checks GitHub Releases silently on startup, notifies you in the title bar when a new version is available, and updates itself in-place from **Settings -> Updates**.
-- **Supported archives only.** The disk browser hides unrelated files (images, videos, etc.) so folders stay focused on archives you can open and extract.
-- **Quick Look preview.** Inspect text, source code, images, or binary hex dumps right inside an archive before extracting.
-- **Drag and drop both ways.** Drop archives to open them, drop files/folders to compress them, or drag selected archive entries straight out to Windows Explorer.
-- **Zip-Slip protection.** Every extracted path is strictly sanitized against `..`, drive letters, UNC paths, NUL bytes, Windows reserved device names, and escaping symlinks.
-- **Native Windows shell integration.** Reversible per-user (HKCU) right-click menu entries (**Open with RustyRAR**, **Extract Here**, **Extract to Folder**, **Compress with RustyRAR**) plus registration inside Windows' native **Open with...** dialog.
-
-## Supported Formats
-
-| Format | Browse & Preview | Extract | Create | AES-256 Encryption |
-| --- | :---: | :---: | :---: | :---: |
-| `.zip` | Yes | Yes | Yes | Create & Extract |
-| `.7z` | Yes | Yes | Yes | Create & Extract |
-| `.rar` | Yes | Yes | Yes (RAR5, via `rar-rs`) | Create & Extract (password, encrypted names, multi-volume, recovery record, repair) |
-| `.tar` | Yes | Yes | Yes | - |
-| `.tar.gz` / `.tgz` | Yes | Yes | Yes | - |
-| `.tar.zst` / `.tzst` | Yes | Yes | Yes | - |
-| `.gz` | Yes | Yes | Yes | - |
-| `.zst` | Yes | Yes | Yes | - |
-
-**RAR notes**
-
-- RAR creation uses the pure-Rust [`rar-rs`](https://crates.io/crates/rar-rs) crate (BSD-2-Clause). It does not use UnRAR source code and does not embed `Rar.exe`. Options: level 0–5, solid mode, password, header encryption, volume size, and recovery-record percent. Reading uses the UnRAR library through `unrar_sys`.
-- RAR4 creation: the library writer is covered by a test, but RustyRAR does not offer RAR4 in its UI or CLI. New archives are RAR5.
-- Compatibility of created archives with WinRAR has not been tested. Verified: reading them through `unrar_sys` (UnRAR code) and `libarchive`.
-- If `rar-rs` is missing from the build, RAR creation returns a clear error. The app does not fall back to an external `Rar.exe`.
-- RAR and WinRAR are trademarks of RARLAB. RustyRAR is not affiliated with or endorsed by RARLAB. Third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Desktop vs CLI
-
-Both executables share the same Rust engine (`rustyrar-core`):
-
-- **`rustyrar-desktop.exe`** — Visual desktop explorer, preview pane, drag-and-drop, standalone extraction box, themes (Light / Dark / Soft Gray), and built-in updater.
-- **`rustyrar.exe`** — Fast, zero-dependency terminal CLI for scripts and automation.
-
-```powershell
-rustyrar.exe list bundle.zip
-rustyrar.exe create backup.zip .\folder --level maximum --password "secret"
-rustyrar.exe extract bundle.7z --to-folder
-rustyrar.exe extract bundle.rar --here
-rustyrar.exe test bundle.zip
+```
+rustyrar list bundle.zip
+rustyrar create backup.zip ./folder --level maximum --password "secret"
+rustyrar extract bundle.7z --to-folder
+rustyrar test bundle.zip
 ```
 
-## Workspace Layout
+## Build from source
 
-```text
-crates/rustyrar-core   Standalone Rust archive, encryption & security engine
-crates/rustyrar-cli    Standalone command-line tool (rustyrar.exe)
-desktop/               Tauri v2 + React + TypeScript + Tailwind + shadcn/ui + GSAP GUI
-scripts/               NSIS Windows installer & HKCU context menu scripts
-design-system/         Color, spacing, and typography tokens
-docs/                  Brand guidelines
+You need Rust 1.88 or newer and a C/C++ toolchain. Linux also needs
+`pkg-config`, `libxkbcommon-dev`, `libwayland-dev` and `libbz2-dev`, plus OpenGL
+and `xdg-desktop-portal` at run time.
+
+```
+cargo build --release -p rustyrar-cli -p rustyrar-native
 ```
 
-## Building from Source
+The binaries are `target/release/rustyrar` and `target/release/rustyrar-desktop`.
+For the Windows installer, then run `makensis scripts\installer.nsi`.
+For the macOS app, run `bash macos/build-app.sh`.
 
-### Linux
+Linux desktop entry:
 
-The native desktop app uses eframe on Wayland or X11. It has its own Cargo
-workspace. Build it from the repository root with stable Rust, a C/C++ toolchain,
-pkg-config and the development files for bzip2 and xkbcommon. At runtime use
-an OpenGL driver and xdg-desktop-portal with a file chooser backend (e.g.
-xdg-desktop-portal-kde on Plasma). Windows Explorer integration and the Windows
-installer updater are unavailable on Linux.
-
-```sh
-cargo build --release --locked --manifest-path crates/rustyrar-native/Cargo.toml
-cargo build --release --locked -p rustyrar-cli
-crates/rustyrar-native/target/release/rustyrar-desktop
 ```
-
-For optional desktop integration, ensure `~/.local/bin` is on your desktop
-session's PATH. These commands add a launcher and an **Open With** entry.
-
-```sh
-install -Dm755 crates/rustyrar-native/target/release/rustyrar-desktop ~/.local/bin/rustyrar-desktop
+install -Dm755 target/release/rustyrar-desktop ~/.local/bin/rustyrar-desktop
 install -Dm755 target/release/rustyrar ~/.local/bin/rustyrar
-install -Dm644 desktop/src-tauri/icons/128x128.png ~/.local/share/icons/hicolor/128x128/apps/dev.rustyrar.app.png
+install -Dm644 assets/icons/128x128.png ~/.local/share/icons/hicolor/128x128/apps/dev.rustyrar.app.png
 install -Dm644 scripts/dev.rustyrar.app.desktop ~/.local/share/applications/dev.rustyrar.app.desktop
-update-desktop-database ~/.local/share/applications
 ```
 
-Run the core tests and, in a graphical session, the native ZIP round-trip test.
-The latter opens and closes two progress windows.
+## Development
 
-```sh
-cargo test --locked -p rustyrar-core -p rustyrar-cli
-cargo test --release --locked --manifest-path crates/rustyrar-native/Cargo.toml --test linux -- --ignored
 ```
-
-### Windows (Tauri)
-
-Requires Windows 10/11, Rust (stable), Node.js, and optionally NSIS 3.x for the installer:
-
-```powershell
-cd desktop
-npm install
-npm run build
-cd ..
+cargo fmt --all --check
+cargo clippy --workspace --all-targets
 cargo test --workspace
-cargo build --release -p rustyrar-cli -p rustyrar-desktop
-makensis scripts\installer.nsi
+cargo bench -p rustyrar-core
+cargo +nightly fuzz run rar
 ```
 
-Builds made with the GNU toolchain (`x86_64-pc-windows-gnu`) may need
-`libwinpthread-1.dll`. The installer script detects this and bundles the DLL.
-Copy it from the `bin` folder of the MinGW toolchain you built with to
-`target\release` first, or pass its full path:
+| Path | Content |
+| --- | --- |
+| `crates/rustyrar-core` | Archive engine and path safety |
+| `crates/rustyrar-cli` | Command-line tool |
+| `crates/rustyrar-native` | Desktop app (eframe) |
+| `fuzz/` | Fuzz targets |
 
-```powershell
-makensis "/DWINPTHREAD_DLL=C:\msys64\ucrt64\bin\libwinpthread-1.dll" scripts\installer.nsi
+**Translating:** edit a file in `crates/rustyrar-native/locales/`. Keys are the
+English text; keep every `{}`. A new language also needs an entry in `src/i18n.rs`.
+
+**Releasing:** see [docs/RELEASING.md](docs/RELEASING.md).
+
+## Security
+
+Extraction rejects `..`, absolute and UNC paths, reserved device names and
+escaping symlinks. Updates must carry a valid minisign signature. To check a
+download yourself, take the public key from `crates/rustyrar-native/minisign.pub`:
+
+```
+minisign -V -p minisign.pub -m SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt
 ```
 
-## Privacy
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/robesthude-eng/RustyRAR/releases/latest` for updates (and to download the installer when you click **Update now**). The updater verifies the SHA-256 checksum before it starts an installer.
+## Privacy and license
 
-## Acknowledgements
-
-UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, Tauri v2, React, Tailwind CSS, shadcn/ui, GSAP, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
-
-## Author & License
-
-- **Author:** [robesthude-eng](https://github.com/robesthude-eng) — [robesthude-eng/RustyRAR](https://github.com/robesthude-eng/RustyRAR)
-- **License:** MIT
+The app goes online only to check GitHub for updates and to download one.
+MIT license. Third-party licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -2,6 +2,7 @@
 name = "rustyrar-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -23,4 +24,13 @@ base64.workspace = true
 crc32fast.workspace = true
 
 [dev-dependencies]
+criterion = "0.5"
 tempfile.workspace = true
+
+# Without this `cargo bench -- <criterion flags>` fails on the libtest harness.
+[lib]
+bench = false
+
+[[bench]]
+name = "formats"
+harness = false

@@ -186,10 +186,7 @@ pub fn status() -> ContextMenuStatus {
 /// Writes the Explorer menu labels in the chosen language. The registry key
 /// names stay the same, so switching language never breaks the menu.
 #[cfg(windows)]
-pub fn set_enabled(
-    enable: bool,
-    lang: Language,
-) -> Result<ContextMenuStatus, String> {
+pub fn set_enabled(enable: bool, lang: Language) -> Result<ContextMenuStatus, String> {
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
 
@@ -285,7 +282,9 @@ pub fn set_enabled(
     let (app_icon, _) = hkcu
         .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\DefaultIcon")
         .map_err(|e| e.to_string())?;
-    app_icon.set_value("", &icon_val).map_err(|e| e.to_string())?;
+    app_icon
+        .set_value("", &icon_val)
+        .map_err(|e| e.to_string())?;
     let (app_cmd, _) = hkcu
         .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\shell\open\command")
         .map_err(|e| e.to_string())?;
@@ -311,7 +310,9 @@ pub fn set_enabled(
         let (type_icon, _) = hkcu
             .create_subkey(format!(r"{base}\DefaultIcon"))
             .map_err(|e| e.to_string())?;
-        type_icon.set_value("", &icon_val).map_err(|e| e.to_string())?;
+        type_icon
+            .set_value("", &icon_val)
+            .map_err(|e| e.to_string())?;
         let (type_cmd, _) = hkcu
             .create_subkey(format!(r"{base}\shell\open\command"))
             .map_err(|e| e.to_string())?;
@@ -364,9 +365,10 @@ pub fn status() -> ContextMenuStatus {
 }
 
 #[cfg(not(windows))]
-pub fn set_enabled(
-    _enable: bool,
-    lang: Language,
-) -> Result<ContextMenuStatus, String> {
-    Err(tr(lang, "Windows Explorer context menu is available only on Windows.").to_owned())
+pub fn set_enabled(_enable: bool, lang: Language) -> Result<ContextMenuStatus, String> {
+    Err(tr(
+        lang,
+        "Windows Explorer context menu is available only on Windows.",
+    )
+    .to_owned())
 }

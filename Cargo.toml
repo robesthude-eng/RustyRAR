@@ -3,12 +3,16 @@ resolver = "2"
 members = [
     "crates/rustyrar-core",
     "crates/rustyrar-cli",
-    "desktop/src-tauri",
+    "crates/rustyrar-native",
 ]
+# cargo-fuzz needs nightly, so it stays outside the workspace.
+exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.4.29"
+version = "0.4.30"
 edition = "2024"
+# zip 9 requires 1.88. Checked by the `msrv` job in CI.
+rust-version = "1.88"
 license = "MIT"
 authors = ["VASILIEV GRIGORY (robesthude-eng)"]
 repository = "https://github.com/robesthude-eng/RustyRAR"

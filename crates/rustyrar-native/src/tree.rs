@@ -78,7 +78,10 @@ pub fn build_tree_view(
         let rest = if current_dir.is_empty() {
             norm.as_str()
         } else {
-            match norm.strip_prefix(current_dir).and_then(|r| r.strip_prefix('/')) {
+            match norm
+                .strip_prefix(current_dir)
+                .and_then(|r| r.strip_prefix('/'))
+            {
                 Some(r) => r,
                 None => continue,
             }
@@ -149,9 +152,11 @@ pub fn build_rows(
         })
         .collect();
     out.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+        b.is_dir.cmp(&a.is_dir).then_with(|| {
+            a.display_name
+                .to_lowercase()
+                .cmp(&b.display_name.to_lowercase())
+        })
     });
     out
 }
@@ -208,7 +213,10 @@ mod tests {
         ArchiveEntry {
             path: path.to_owned(),
             name: path.rsplit('/').next().unwrap_or(path).to_owned(),
-            parent: path.rsplit_once('/').map(|p| p.0.to_owned()).unwrap_or_default(),
+            parent: path
+                .rsplit_once('/')
+                .map(|p| p.0.to_owned())
+                .unwrap_or_default(),
             is_dir,
             size: 1,
             compressed_size: None,
@@ -221,7 +229,9 @@ mod tests {
     }
 
     fn names(rows: &[DisplayRow]) -> Vec<(&str, usize)> {
-        rows.iter().map(|r| (r.display_name.as_str(), r.depth)).collect()
+        rows.iter()
+            .map(|r| (r.display_name.as_str(), r.depth))
+            .collect()
     }
 
     #[test]
@@ -237,7 +247,11 @@ mod tests {
 
     #[test]
     fn expanded_folders_show_nested_files() {
-        let entries = [mk("a/b/c.txt", false), mk("a/d.txt", false), mk("e.txt", false)];
+        let entries = [
+            mk("a/b/c.txt", false),
+            mk("a/d.txt", false),
+            mk("e.txt", false),
+        ];
         let open = all_folders(&entries);
         assert_eq!(
             names(&build_tree_view(&entries, "", &open)),

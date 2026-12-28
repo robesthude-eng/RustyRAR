@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 
+use crate::RustyRarError;
 use crate::formats::{build_listing, collect_input_items, make_entry, matches_selection};
 use crate::model::{
     ArchiveFormat, ArchiveListing, CompressionLevel, OperationSummary, PreviewContent, TestSummary,
@@ -13,7 +14,6 @@ use crate::model::{
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedReader, TrackedWriter};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
-use crate::RustyRarError;
 
 pub fn list_7z(path: &Path, password: Option<&str>) -> Result<ArchiveListing, RustyRarError> {
     let pw = password.map(Password::from).unwrap_or_else(Password::empty);
@@ -271,12 +271,14 @@ pub fn preview_7z(
     reader
         .for_each_entries(|entry, r| {
             if let Ok(norm) = normalize_archive_entry_path(entry.name())
-                && norm == target_norm && !entry.is_directory() {
-                    let mut buf = Vec::new();
-                    r.take((max_bytes + 1) as u64).read_to_end(&mut buf)?;
-                    found = Some(build_preview(&norm, &buf, entry.size));
-                    return Ok(false);
-                }
+                && norm == target_norm
+                && !entry.is_directory()
+            {
+                let mut buf = Vec::new();
+                r.take((max_bytes + 1) as u64).read_to_end(&mut buf)?;
+                found = Some(build_preview(&norm, &buf, entry.size));
+                return Ok(false);
+            }
             if !entry.is_directory() {
                 io::copy(r, &mut io::sink())?;
             }

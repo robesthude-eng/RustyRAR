@@ -5,8 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 NATIVE_MANIFEST="$REPO_ROOT/crates/rustyrar-native/Cargo.toml"
-NATIVE_BIN="$REPO_ROOT/crates/rustyrar-native/target/release/rustyrar-desktop"
-OUT_APP="$REPO_ROOT/crates/rustyrar-native/target/release/RustyRAR.app"
+NATIVE_BIN="$REPO_ROOT/target/release/rustyrar-desktop"
+OUT_APP="$REPO_ROOT/target/release/RustyRAR.app"
 
 APPEX_NAME="RustyRARFinderSync"
 APPEX_DIR="$OUT_APP/Contents/PlugIns/$APPEX_NAME.appex"
@@ -39,10 +39,10 @@ sed "s/__VERSION__/$VERSION/g" "$SCRIPT_DIR/App/Info.plist" > "$OUT_APP/Contents
 # App icon: reuse existing .icns if present, otherwise generate from 128x128.png
 if [[ -f "$REPO_ROOT/target/release/bundle/dmg/RustyRAR.icns" ]]; then
   cp "$REPO_ROOT/target/release/bundle/dmg/RustyRAR.icns" "$OUT_APP/Contents/Resources/RustyRAR.icns"
-elif [[ -f "$REPO_ROOT/desktop/src-tauri/icons/128x128.png" ]]; then
+elif [[ -f "$REPO_ROOT/assets/icons/128x128.png" ]]; then
   ICONSET="$(mktemp -d)/RustyRAR.iconset"
   mkdir -p "$ICONSET"
-  ICONS="$REPO_ROOT/desktop/src-tauri/icons"
+  ICONS="$REPO_ROOT/assets/icons"
   cp "$ICONS/16x16.png"     "$ICONSET/icon_16x16.png"
   cp "$ICONS/32x32.png"     "$ICONSET/icon_16x16@2x.png"
   cp "$ICONS/32x32.png"     "$ICONSET/icon_32x32.png"
@@ -58,7 +58,7 @@ elif [[ -f "$REPO_ROOT/desktop/src-tauri/icons/128x128.png" ]]; then
 fi
 
 # Menu icon for Finder Sync Extension
-cp "$REPO_ROOT/desktop/src-tauri/icons/32x32.png" "$APPEX_DIR/Contents/Resources/MenuIcon.png"
+cp "$REPO_ROOT/assets/icons/32x32.png" "$APPEX_DIR/Contents/Resources/MenuIcon.png"
 sed "s/__VERSION__/$VERSION/g" "$SCRIPT_DIR/FinderSync/Info.plist" > "$APPEX_DIR/Contents/Info.plist"
 
 echo "==> Compiling Finder Sync Extension ($ARCH)..."

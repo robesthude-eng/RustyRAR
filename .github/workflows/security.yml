@@ -1,0 +1,62 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: cargo-deny (advisories, licenses, sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [zip, sevenz, rar, tar]
+    env:
+      # Instrument the C++ UnRAR code too, not only the Rust side.
+      CC: clang
+      CXX: clang++
+      CFLAGS: -fsanitize=address -fsanitize=fuzzer-no-link -g
+      CXXFLAGS: -fsanitize=address -fsanitize=fuzzer-no-link -g
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@cargo-fuzz
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Seed the corpus with valid archives
+        env:
+          CFLAGS: ""
+          CXXFLAGS: ""
+        run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }}
+          case "${{ matrix.target }}" in
+            zip) ext=zip ;;
+            sevenz) ext=7z ;;
+            rar) ext=rar ;;
+            tar) ext=tar.gz ;;
+          esac
+          cargo +stable run --release -p rustyrar-cli -- create "fuzz/corpus/${{ matrix.target }}/seed.$ext" LICENSE
+      - run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ github.event_name == 'schedule' && '1800' || '120' }} -max_len=65536 -rss_limit_mb=4096 -timeout=30
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/

@@ -30,7 +30,13 @@ fn extract_to(archive: &Path, dest: &Path) -> Result<(), RustyRarError> {
         selected_entries: Vec::new(),
         overwrite: true,
     };
-    extract_archive(&opts, 0, &ProgressTracker::noop("extract"), &CancelToken::new()).map(|_| ())
+    extract_archive(
+        &opts,
+        0,
+        &ProgressTracker::noop("extract"),
+        &CancelToken::new(),
+    )
+    .map(|_| ())
 }
 
 fn payload(dir: &Path) -> PathBuf {
@@ -53,7 +59,10 @@ fn extract_rejects_parent_traversal_entry() {
         "expected UnsafePath, got {err:?}"
     );
     // The file would have landed in `tmp`, one level above the destination.
-    assert!(!tmp.path().join("escaped.txt").exists(), "entry escaped the destination");
+    assert!(
+        !tmp.path().join("escaped.txt").exists(),
+        "entry escaped the destination"
+    );
 }
 
 #[test]
@@ -68,13 +77,22 @@ fn absolute_member_name_never_lands_outside_the_destination() {
 
     let dest = tmp.path().join("restored");
     match extract_to(&archive, &dest) {
-        Err(err) => assert!(matches!(err, RustyRarError::UnsafePath { .. }), "got {err:?}"),
+        Err(err) => assert!(
+            matches!(err, RustyRarError::UnsafePath { .. }),
+            "got {err:?}"
+        ),
         Ok(()) => {
             let inside = fs::read_dir(&dest).unwrap().count() > 0;
-            assert!(inside, "extraction succeeded but wrote nothing into the destination");
+            assert!(
+                inside,
+                "extraction succeeded but wrote nothing into the destination"
+            );
         }
     }
-    assert!(!target.exists(), "absolute entry was written outside the destination");
+    assert!(
+        !target.exists(),
+        "absolute entry was written outside the destination"
+    );
 }
 
 #[test]
@@ -110,7 +128,10 @@ fn extract_rejects_dotdot_hidden_in_nested_name() {
 
     let dest = tmp.path().join("restored");
     let err = extract_to(&archive, &dest).expect_err("nested '..' must be refused");
-    assert!(matches!(err, RustyRarError::UnsafePath { .. }), "got {err:?}");
+    assert!(
+        matches!(err, RustyRarError::UnsafePath { .. }),
+        "got {err:?}"
+    );
     assert!(!tmp.path().join("escaped2.txt").exists());
 }
 

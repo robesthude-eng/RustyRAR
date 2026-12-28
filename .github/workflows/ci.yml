@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  LINUX_DEPS: pkg-config libxkbcommon-dev libwayland-dev libbz2-dev
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked -p rustyrar-core -p rustyrar-cli --all-targets -- -D warnings
+      # The native app was never linted before. Fix its warnings, then delete
+      # `continue-on-error` so new ones fail the build.
+      - run: cargo clippy --locked -p rustyrar-native --all-targets -- -D warnings
+        continue-on-error: true
+
+  test-linux:
+    name: Test (Linux) and benches compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+      - run: cargo test --locked --workspace
+      - run: cargo bench --locked -p rustyrar-core --no-run
+
+  windows:
+    name: Windows (tests and installer)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release -p rustyrar-cli -p rustyrar-native
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            echo "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+          }
+      - name: Build installer
+        run: makensis "scripts\installer.nsi"
+      - name: Silent install and uninstall test
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "target/release/RustyRAR-v*-windows-x64-setup.exe" | Select-Object -First 1
+          $inst = Join-Path $env:LOCALAPPDATA "Programs\RustyRAR"
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
+          foreach ($f in @("rustyrar-desktop.exe", "rustyrar.exe", "Uninstall.exe")) {
+            if (-not (Test-Path (Join-Path $inst $f))) { throw "missing after install: $f" }
+          }
+          & (Join-Path $inst "rustyrar.exe") --version
+          Start-Process -FilePath (Join-Path $inst "Uninstall.exe") -ArgumentList "/S" -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path $inst) { throw "install folder still present after uninstall" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RustyRAR-windows-x64
+          if-no-files-found: error
+          path: target/release/RustyRAR-v*-windows-x64-setup.exe
+
+  macos:
+    name: macOS app bundle
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --workspace
+      - run: bash macos/build-app.sh
+
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Keep in sync with `rust-version` in Cargo.toml.
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+      - run: cargo check --locked --workspace
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+      - run: cargo llvm-cov --locked --workspace --lcov --output-path lcov.info
+      - uses: codecov/codecov-action@v5
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

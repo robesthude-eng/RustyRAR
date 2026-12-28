@@ -15,14 +15,16 @@ pub fn build_preview(entry_path: &str, bytes: &[u8], total_size: u64) -> Preview
         .unwrap_or_default();
 
     if let Some(mime) = image_mime(&ext)
-        && bytes.len() <= MAX_IMAGE_PREVIEW_BYTES && total_size <= MAX_IMAGE_PREVIEW_BYTES as u64 {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-            return PreviewContent::Image {
-                mime: mime.to_owned(),
-                base64_data: encoded,
-                size: total_size,
-            };
-        }
+        && bytes.len() <= MAX_IMAGE_PREVIEW_BYTES
+        && total_size <= MAX_IMAGE_PREVIEW_BYTES as u64
+    {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        return PreviewContent::Image {
+            mime: mime.to_owned(),
+            base64_data: encoded,
+            size: total_size,
+        };
+    }
 
     let check_len = bytes.len().min(8192);
     let looks_binary = bytes[..check_len].contains(&0);
@@ -138,9 +140,18 @@ fn format_hex_dump(bytes: &[u8]) -> String {
         let hex_cols: Vec<String> = chunk.iter().map(|b| format!("{b:02X}")).collect();
         let ascii: String = chunk
             .iter()
-            .map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '.' })
+            .map(|&b| {
+                if b.is_ascii_graphic() || b == b' ' {
+                    b as char
+                } else {
+                    '.'
+                }
+            })
             .collect();
-        lines.push(format!("{offset:08X}  {:<47}  |{ascii}|", hex_cols.join(" ")));
+        lines.push(format!(
+            "{offset:08X}  {:<47}  |{ascii}|",
+            hex_cols.join(" ")
+        ));
     }
     lines.join("\n")
 }

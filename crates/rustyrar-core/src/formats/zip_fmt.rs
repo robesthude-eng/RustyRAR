@@ -5,6 +5,7 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{AesMode, CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::RustyRarError;
 use crate::formats::{build_listing, collect_input_items, make_entry, matches_selection};
 use crate::model::{
     ArchiveFormat, ArchiveListing, CompressionLevel, OperationSummary, PreviewContent, TestSummary,
@@ -12,7 +13,6 @@ use crate::model::{
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedWriter};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
-use crate::RustyRarError;
 
 pub fn list_zip(path: &Path, password: Option<&str>) -> Result<ArchiveListing, RustyRarError> {
     let file = BufReader::new(File::open(path)?);
@@ -60,18 +60,19 @@ pub fn list_zip(path: &Path, password: Option<&str>) -> Result<ArchiveListing, R
                     _ => String::new(),
                 };
                 if let Ok(norm) = normalize_archive_entry_path(&name)
-                    && !norm.is_empty() {
-                        entries.push(make_entry(
-                            &norm,
-                            name.ends_with('/'),
-                            0,
-                            None,
-                            None,
-                            true,
-                            Some("Encrypted".to_owned()),
-                            None,
-                        )?);
-                    }
+                    && !norm.is_empty()
+                {
+                    entries.push(make_entry(
+                        &norm,
+                        name.ends_with('/'),
+                        0,
+                        None,
+                        None,
+                        true,
+                        Some("Encrypted".to_owned()),
+                        None,
+                    )?);
+                }
                 continue;
             }
         }
@@ -275,7 +276,9 @@ pub fn extract_zip(
                 .map_err(map_zip_decrypt_error)?;
             (e.name()?.into_owned(), e.is_dir(), e.size())
         } else {
-            basic.ok_or_else(|| RustyRarError::InvalidInput("missing zip entry metadata".to_owned()))?
+            basic.ok_or_else(|| {
+                RustyRarError::InvalidInput("missing zip entry metadata".to_owned())
+            })?
         };
 
         let norm = normalize_archive_entry_path(&raw_name)?;

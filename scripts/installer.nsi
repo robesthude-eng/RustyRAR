@@ -34,8 +34,8 @@ InstallDirRegKey HKCU "${UNINSTALL_REG}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-!define MUI_ICON "..\desktop\src-tauri\icons\icon.ico"
-!define MUI_UNICON "..\desktop\src-tauri\icons\icon.ico"
+!define MUI_ICON "..\assets\icons\icon.ico"
+!define MUI_UNICON "..\assets\icons\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
@@ -65,7 +65,7 @@ Section "!${APP_NAME} (Core Application)" SecCore
   !endif
   File "..\README.md"
   ; A separate, newly named icon file also gets around the Windows icon cache
-  File "/oname=rustyrar.ico" "..\desktop\src-tauri\icons\icon.ico"
+  File "/oname=rustyrar.ico" "..\assets\icons\icon.ico"
 
   SetOutPath "$INSTDIR\scripts"
   File "install-context-menu.ps1"

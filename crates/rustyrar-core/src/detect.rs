@@ -8,9 +8,10 @@ use crate::{ArchiveFormat, RustyRarError};
 /// Distinguishes `.tar.gz`/`.tgz` vs single `.gz`, and `.tar.zst`/`.tzst` vs single `.zst`.
 pub fn detect_format(path: &Path) -> Result<ArchiveFormat, RustyRarError> {
     if path.exists()
-        && let Ok(Some(fmt)) = detect_by_magic(path) {
-            return Ok(fmt);
-        }
+        && let Ok(Some(fmt)) = detect_by_magic(path)
+    {
+        return Ok(fmt);
+    }
     detect_by_extension(path)
 }
 
@@ -40,9 +41,7 @@ pub fn detect_by_extension(path: &Path) -> Result<ArchiveFormat, RustyRarError> 
         Some("tar") => Ok(ArchiveFormat::Tar),
         Some("gz") => Ok(ArchiveFormat::Gz),
         Some("zst") | Some("zstd") => Ok(ArchiveFormat::Zst),
-        _ => Err(RustyRarError::UnsupportedFormat(
-            path.display().to_string(),
-        )),
+        _ => Err(RustyRarError::UnsupportedFormat(path.display().to_string())),
     }
 }
 
@@ -144,7 +143,9 @@ pub fn archive_folder_stem(path: &Path) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("archive");
     let lower = name.to_ascii_lowercase();
-    for suffix in [".tar.gz", ".tar.zst", ".tgz", ".tzst", ".zip", ".7z", ".rar", ".tar", ".gz", ".zst"] {
+    for suffix in [
+        ".tar.gz", ".tar.zst", ".tgz", ".tzst", ".zip", ".7z", ".rar", ".tar", ".gz", ".zst",
+    ] {
         if lower.ends_with(suffix) && name.len() > suffix.len() {
             return name[..name.len() - suffix.len()].to_owned();
         }

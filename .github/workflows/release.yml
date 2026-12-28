@@ -1,172 +1,104 @@
 name: Release
 
+# Push a tag `vX.Y.Z` (see scripts/release.py). The result is a DRAFT release:
+# it goes public only after you sign it on your machine (scripts/sign-release.sh).
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Tag to release (e.g. v0.4.8). Leave empty to use current."
-        required: false
-        type: string
+  push:
+    tags: ["v*.*.*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-windows:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag, version, changelog and signing key must agree
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$VER\"" Cargo.toml || { echo "::error::Cargo.toml version is not $VER"; exit 1; }
+          grep -q "^## \[$VER\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $VER"; exit 1; }
+          if grep -q NOT-CONFIGURED crates/rustyrar-native/minisign.pub; then
+            echo "::error::Put your minisign public key in crates/rustyrar-native/minisign.pub"; exit 1
+          fi
+
+  windows:
+    needs: check
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            crates/rustyrar-native -> target
-
-      - name: Resolve version
-        id: version
-        shell: pwsh
-        run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.tag }}" -ne "") {
-            $ver = "${{ inputs.tag }}".TrimStart("v")
-          } elseif ("${{ github.ref_type }}" -eq "tag") {
-            $ver = "${{ github.ref_name }}".TrimStart("v")
-          } else {
-            $match = Select-String -Path "crates/rustyrar-native/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"'
-            $ver = $match.Matches[0].Groups[1].Value
-          }
-          echo "version=$ver" >> $env:GITHUB_OUTPUT
-
-      - name: Build rustyrar-cli
-        run: cargo build --release -p rustyrar-cli
-
-      - name: Build rustyrar-native
-        run: cargo build --release --manifest-path crates/rustyrar-native/Cargo.toml
-
-      - name: Stage binaries for NSIS
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "target/release" | Out-Null
-          Copy-Item "crates/rustyrar-native/target/release/rustyrar-desktop.exe" "target/release/rustyrar-desktop.exe" -Force
-
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --release -p rustyrar-cli -p rustyrar-native
       - name: Install NSIS
         shell: pwsh
         run: |
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
             choco install nsis -y --no-progress
-            $nsisBin = "${env:ProgramFiles(x86)}\NSIS"
-            if (Test-Path $nsisBin) {
-              echo "$nsisBin" >> $env:GITHUB_PATH
-            }
+            echo "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
           }
-
-      - name: Build Windows installer (NSIS)
+      - name: Installer and portable zip
         shell: pwsh
         run: |
-          $ver = "${{ steps.version.outputs.version }}"
-          makensis "/DAPP_VERSION=$ver" "/DOUT_FILE=..\target\release\RustyRAR-v$ver-windows-x64-setup.exe" "scripts\installer.nsi"
-
-      - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v4
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          makensis "/DAPP_VERSION=$ver" "scripts\installer.nsi"
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive -Path target/release/rustyrar.exe, target/release/rustyrar-desktop.exe, LICENSE, THIRD_PARTY_NOTICES.md `
+            -DestinationPath "target/release/RustyRAR-v$ver-windows-x64-portable.zip"
+      - uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: target/release/RustyRAR-v${{ steps.version.outputs.version }}-windows-x64-setup.exe
+          name: dist-windows
           if-no-files-found: error
+          path: |
+            target/release/RustyRAR-v*-windows-x64-setup.exe
+            target/release/RustyRAR-v*-windows-x64-portable.zip
 
-  build-macos:
+  macos:
+    needs: check
     runs-on: macos-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/rustyrar-native -> target
-
-      - name: Resolve version
-        id: version
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: App bundle and DMG (ad-hoc signed, not notarized)
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.tag }}" ]]; then
-            VER="${{ inputs.tag }}"
-            VER="${VER#v}"
-          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          else
-            VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' crates/rustyrar-native/Cargo.toml | head -n 1)"
-          fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
-
-      - name: Build RustyRAR.app with Finder Sync Extension
-        run: |
-          chmod +x macos/build-app.sh
-          ./macos/build-app.sh
-
-      - name: Package DMG
-        run: |
-          VER="${{ steps.version.outputs.version }}"
-          ARCH="${{ steps.version.outputs.arch }}"
+          bash macos/build-app.sh
           STAGING="$(mktemp -d)"
-          cp -R "crates/rustyrar-native/target/release/RustyRAR.app" "$STAGING/RustyRAR.app"
+          cp -R target/release/RustyRAR.app "$STAGING/"
           ln -s /Applications "$STAGING/Applications"
-          mkdir -p "target/release"
-          hdiutil create \
-            -volname "RustyRAR" \
-            -srcfolder "$STAGING" \
-            -ov -format UDZO \
-            "target/release/RustyRAR-v${VER}-macos-${ARCH}.dmg"
-          rm -rf "$STAGING"
-
-      - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@v4
+          hdiutil create -volname RustyRAR -srcfolder "$STAGING" -ov -format UDZO \
+            "target/release/RustyRAR-${GITHUB_REF_NAME}-macos-$(uname -m).dmg"
+      - uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
-          path: target/release/RustyRAR-v${{ steps.version.outputs.version }}-macos-${{ steps.version.outputs.arch }}.dmg
+          name: dist-macos
           if-no-files-found: error
+          path: target/release/RustyRAR-v*.dmg
 
-  release:
-    needs: [build-windows, build-macos]
-    if: always() && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+  draft:
+    needs: [windows, macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
         with:
+          pattern: dist-*
           path: dist
           merge-multiple: true
-
-      - name: Write SHA-256 list
+      - name: Checksums, notes, package manifests
         run: |
-          cd dist
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Determine tag
-        id: tag
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.tag }}" ]]; then
-            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
-          else
-            VER=$(ls dist/RustyRAR-v*-windows-x64-setup.exe 2>/dev/null | head -1 | sed -n 's/.*RustyRAR-v\(.*\)-windows-x64-setup.exe/\1/p')
-            echo "name=v${VER}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+          VER="${GITHUB_REF_NAME#v}"
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          awk -v head="## [$VER]" 'index($0, head) == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          python3 scripts/packaging.py "$VER" dist/SHA256SUMS.txt packaging-out
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.tag.outputs.name }}
-          name: RustyRAR ${{ steps.tag.outputs.name }}
-          generate_release_notes: true
+          name: winget-and-scoop-manifests
+          path: packaging-out
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: RustyRAR ${{ github.ref_name }}
+          body_path: notes.md
+          draft: true
           files: dist/*
-          make_latest: true
+          fail_on_unmatched_files: true

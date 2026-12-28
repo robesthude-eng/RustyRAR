@@ -29,8 +29,16 @@ fn seed_tree(root: &Path) -> PathBuf {
     let project = root.join("project");
     fs::create_dir_all(project.join("src")).unwrap();
     fs::create_dir_all(project.join("empty")).unwrap();
-    fs::write(project.join("src/main.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
-    fs::write(project.join("notes.txt"), "RustyRAR RAR creation test\n".repeat(400)).unwrap();
+    fs::write(
+        project.join("src/main.rs"),
+        "fn main() { println!(\"hi\"); }\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join("notes.txt"),
+        "RustyRAR RAR creation test\n".repeat(400),
+    )
+    .unwrap();
     fs::write(project.join("blob.bin"), noise(300_000, 42)).unwrap();
     project
 }
@@ -69,7 +77,13 @@ fn extract_to(archive: &Path, dest: &Path, password: Option<&str>) -> Result<(),
         selected_entries: Vec::new(),
         overwrite: true,
     };
-    extract_archive(&opts, 0, &ProgressTracker::noop("extract"), &CancelToken::new()).map(|_| ())
+    extract_archive(
+        &opts,
+        0,
+        &ProgressTracker::noop("extract"),
+        &CancelToken::new(),
+    )
+    .map(|_| ())
 }
 
 /// Asserts that everything under `expected_root/project` exists in `actual_root/project`
@@ -82,7 +96,10 @@ fn assert_same_tree(expected_root: &Path, actual_root: &Path) {
         let e = fs::read(expected.join(name)).unwrap();
         assert_eq!(a, e, "content differs: {name}");
     }
-    assert!(actual.join("empty").is_dir(), "empty folder was not restored");
+    assert!(
+        actual.join("empty").is_dir(),
+        "empty folder was not restored"
+    );
 }
 
 #[test]
@@ -96,13 +113,23 @@ fn rar_roundtrip_through_unrar_reader() {
     assert!(archive.exists());
 
     let listing = list_archive(&archive, None).unwrap();
-    assert!(listing.entries.iter().any(|e| e.path == "project/src/main.rs"));
+    assert!(
+        listing
+            .entries
+            .iter()
+            .any(|e| e.path == "project/src/main.rs")
+    );
 
     let dest = tmp.path().join("restored");
     extract_to(&archive, &dest, None).unwrap();
     assert_same_tree(tmp.path(), &dest);
 
-    let test = test_archive(&archive, None, &ProgressTracker::noop("test"), &CancelToken::new());
+    let test = test_archive(
+        &archive,
+        None,
+        &ProgressTracker::noop("test"),
+        &CancelToken::new(),
+    );
     assert!(test.is_ok());
 }
 
@@ -139,8 +166,14 @@ fn level_six_is_rejected_before_writing() {
         ..RarOptions::default()
     };
     let res = create(vec![project], &archive, rar, None);
-    assert!(matches!(res, Err(RustyRarError::InvalidInput(_))), "{res:?}");
-    assert!(!archive.exists(), "no file must be written for invalid options");
+    assert!(
+        matches!(res, Err(RustyRarError::InvalidInput(_))),
+        "{res:?}"
+    );
+    assert!(
+        !archive.exists(),
+        "no file must be written for invalid options"
+    );
 }
 
 #[test]
@@ -148,15 +181,27 @@ fn password_protects_content() {
     let tmp = TempDir::new().unwrap();
     let project = seed_tree(tmp.path());
     let archive = tmp.path().join("secret.rar");
-    create(vec![project], &archive, RarOptions::default(), Some("correct horse")).unwrap();
+    create(
+        vec![project],
+        &archive,
+        RarOptions::default(),
+        Some("correct horse"),
+    )
+    .unwrap();
 
     // Content is encrypted, but names are visible without a password (headers not encrypted).
     let no_pw = extract_to(&archive, &tmp.path().join("no-pw"), None);
-    assert!(matches!(no_pw, Err(RustyRarError::PasswordRequired)), "{no_pw:?}");
+    assert!(
+        matches!(no_pw, Err(RustyRarError::PasswordRequired)),
+        "{no_pw:?}"
+    );
 
     let wrong = extract_to(&archive, &tmp.path().join("wrong"), Some("nope"));
     assert!(
-        matches!(wrong, Err(RustyRarError::InvalidPassword | RustyRarError::Rar(_))),
+        matches!(
+            wrong,
+            Err(RustyRarError::InvalidPassword | RustyRarError::Rar(_))
+        ),
         "{wrong:?}"
     );
 
@@ -178,7 +223,10 @@ fn header_encryption_hides_names_without_password() {
 
     let listing = list_archive(&archive, None);
     assert!(
-        matches!(listing, Err(RustyRarError::PasswordRequired | RustyRarError::Rar(_))),
+        matches!(
+            listing,
+            Err(RustyRarError::PasswordRequired | RustyRarError::Rar(_))
+        ),
         "listing without password must fail: {listing:?}"
     );
 
@@ -196,7 +244,10 @@ fn header_encryption_without_password_is_rejected() {
         ..RarOptions::default()
     };
     let res = create(vec![project], &archive, rar, None);
-    assert!(matches!(res, Err(RustyRarError::InvalidInput(_))), "{res:?}");
+    assert!(
+        matches!(res, Err(RustyRarError::InvalidInput(_))),
+        "{res:?}"
+    );
 }
 
 #[test]
@@ -220,7 +271,10 @@ fn multi_volume_archive_extracts_from_first_volume() {
                 .is_some_and(|n| n.starts_with("vol") && n.ends_with(".rar"))
         })
         .collect();
-    assert!(volumes.len() >= 3, "expected several volumes, got {volumes:?}");
+    assert!(
+        volumes.len() >= 3,
+        "expected several volumes, got {volumes:?}"
+    );
     assert!(summary.output_path.exists());
 
     let dest = tmp.path().join("from-volumes");
@@ -266,7 +320,10 @@ fn recovery_percent_above_100_is_rejected() {
         ..RarOptions::default()
     };
     let res = create(vec![project], &tmp.path().join("x.rar"), rar, None);
-    assert!(matches!(res, Err(RustyRarError::InvalidInput(_))), "{res:?}");
+    assert!(
+        matches!(res, Err(RustyRarError::InvalidInput(_))),
+        "{res:?}"
+    );
 }
 
 #[test]
@@ -284,7 +341,10 @@ fn cancelled_before_start_is_reported_as_cancelled() {
 
 /// Sum of every regular file under `root`, the number the progress total must equal.
 fn total_file_bytes(root: &Path) -> u64 {
-    walkdir_files(root).iter().map(|p| fs::metadata(p).unwrap().len()).sum()
+    walkdir_files(root)
+        .iter()
+        .map(|p| fs::metadata(p).unwrap().len())
+        .sum()
 }
 
 fn walkdir_files(root: &Path) -> Vec<PathBuf> {
@@ -321,6 +381,13 @@ fn progress_total_equals_sum_of_file_sizes() {
     opts.output_path = tmp.path().join("progress.rar");
     let summary = create_archive(&opts, &tracker, &CancelToken::new()).unwrap();
 
-    assert_eq!(summary.bytes_processed, expected, "summary bytes differ from input total");
-    assert_eq!(*last.lock().unwrap(), expected, "final progress event differs from input total");
+    assert_eq!(
+        summary.bytes_processed, expected,
+        "summary bytes differ from input total"
+    );
+    assert_eq!(
+        *last.lock().unwrap(),
+        expected,
+        "final progress event differs from input total"
+    );
 }

@@ -11,7 +11,10 @@ use crate::RustyRarError;
 /// - Rejects Windows reserved device names (`CON`, `NUL`, `COM1`, etc.).
 /// - Ensures every existing parent directory along the resolved path does not escape
 ///   `dest_root` via symlinks/junctions.
-pub fn sanitize_extract_path(dest_root: &Path, raw_entry_path: &str) -> Result<PathBuf, RustyRarError> {
+pub fn sanitize_extract_path(
+    dest_root: &Path,
+    raw_entry_path: &str,
+) -> Result<PathBuf, RustyRarError> {
     let rel = normalize_archive_entry_path(raw_entry_path)?;
     if rel.is_empty() {
         return Err(RustyRarError::UnsafePath {
@@ -190,12 +193,13 @@ pub fn verify_contained_path(
 
     // Also forbid overwriting an existing symlink at the exact destination path.
     if let Ok(meta) = fs::symlink_metadata(target)
-        && meta.file_type().is_symlink() {
-            return Err(RustyRarError::UnsafePath {
-                entry: raw_entry_path.to_owned(),
-                reason: "destination path is a symbolic link".to_owned(),
-            });
-        }
+        && meta.file_type().is_symlink()
+    {
+        return Err(RustyRarError::UnsafePath {
+            entry: raw_entry_path.to_owned(),
+            reason: "destination path is a symbolic link".to_owned(),
+        });
+    }
 
     Ok(())
 }

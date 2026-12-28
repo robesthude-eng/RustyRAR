@@ -1,0 +1,2 @@
+untrusted comment: REPLACE with your key: minisign -G -p crates/rustyrar-native/minisign.pub -s ~/.minisign/rustyrar.key
+NOT-CONFIGURED
