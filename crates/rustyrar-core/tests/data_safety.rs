@@ -256,3 +256,30 @@ fn compress_and_delete_keeps_links() {
     std::os::unix::fs::symlink("/etc/hostname", folder.join("link")).unwrap();
     assert!(check_delete_is_safe(&[folder], &tmp.path().join("a.zip")).is_err());
 }
+
+#[cfg(windows)]
+#[test]
+fn extracted_files_keep_the_mark_of_the_web() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("data.bin");
+    fs::write(&source, OLD).unwrap();
+    let mark: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+    for (format, name) in [
+        (ArchiveFormat::Zip, "a.zip"),
+        (ArchiveFormat::SevenZ, "a.7z"),
+        (ArchiveFormat::Rar, "a.rar"),
+        (ArchiveFormat::TarGz, "a.tar.gz"),
+    ] {
+        let archive = tmp.path().join(name);
+        create(
+            &options(vec![source.clone()], &archive, format),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        fs::write(format!("{}:Zone.Identifier", archive.display()), mark).unwrap();
+        let dest = tmp.path().join(format!("{name}-out"));
+        extract(&archive, &dest).unwrap();
+        let stream = format!("{}:Zone.Identifier", dest.join("data.bin").display());
+        assert_eq!(fs::read(stream).unwrap(), mark, "{name}");
+    }
+}
