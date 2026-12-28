@@ -11,6 +11,7 @@ use crate::model::{
 };
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedWriter};
+use crate::safety::{Extraction, Limited};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
 use crate::RustyRarError;
 
@@ -102,25 +103,14 @@ pub fn list_zip(path: &Path, password: Option<&str>) -> Result<ArchiveListing, R
     build_listing(path, ArchiveFormat::Zip, entries)
 }
 
-enum PreparedZipPayload {
-    InMemory(Vec<u8>),
-    StreamFromDisk,
-}
-
-struct PreparedZipEntry {
-    archive_path: String,
-    disk_path: std::path::PathBuf,
-    is_dir: bool,
-    payload: PreparedZipPayload,
-}
-
-/// Create a `.zip` archive with Rayon parallel file loading + optional AES-256 encryption.
+/// Create a `.zip` archive with optional AES-256 encryption. Files are streamed one by one,
+/// so memory use does not grow with the size of the input.
 pub fn create_zip(
     inputs: &[std::path::PathBuf],
     output_path: &Path,
     level: CompressionLevel,
     password: Option<&str>,
-    threads: usize,
+    _threads: usize,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
@@ -132,41 +122,6 @@ pub fn create_zip(
     let (items, total_bytes) = collect_input_items(inputs)?;
     let file_count = items.iter().filter(|i| !i.is_dir).count() as u64;
     tracker.set_totals(file_count, total_bytes);
-
-    let pool = build_rayon_pool(threads)?;
-    const PARALLEL_READ_CAP: u64 = 16 * 1024 * 1024;
-    let prepared: Vec<PreparedZipEntry> = pool.install(|| {
-        items
-            .par_iter()
-            .map(|item| {
-                cancel.check()?;
-                if item.is_dir {
-                    return Ok(PreparedZipEntry {
-                        archive_path: item.archive_path.clone(),
-                        disk_path: item.disk_path.clone(),
-                        is_dir: true,
-                        payload: PreparedZipPayload::StreamFromDisk,
-                    });
-                }
-                if item.size <= PARALLEL_READ_CAP {
-                    let data = fs::read(&item.disk_path)?;
-                    Ok(PreparedZipEntry {
-                        archive_path: item.archive_path.clone(),
-                        disk_path: item.disk_path.clone(),
-                        is_dir: false,
-                        payload: PreparedZipPayload::InMemory(data),
-                    })
-                } else {
-                    Ok(PreparedZipEntry {
-                        archive_path: item.archive_path.clone(),
-                        disk_path: item.disk_path.clone(),
-                        is_dir: false,
-                        payload: PreparedZipPayload::StreamFromDisk,
-                    })
-                }
-            })
-            .collect::<Result<Vec<_>, RustyRarError>>()
-    })?;
 
     let out_file = BufWriter::with_capacity(1024 * 1024, File::create(output_path)?);
     let mut writer = ZipWriter::new(out_file);
@@ -185,41 +140,27 @@ pub fn create_zip(
         base_options
     };
 
-    for entry in prepared {
+    let mut buf = vec![0u8; 1024 * 1024];
+    for item in items {
         cancel.check()?;
-        tracker.set_current_file(&entry.archive_path);
-        if entry.is_dir {
-            writer.add_directory(&entry.archive_path, SimpleFileOptions::default())?;
+        tracker.set_current_file(&item.archive_path);
+        if item.is_dir {
+            writer.add_directory(&item.archive_path, SimpleFileOptions::default())?;
             continue;
         }
-
-        match entry.payload {
-            PreparedZipPayload::InMemory(data) => {
-                writer.start_file(&entry.archive_path, file_options)?;
-                let mut tw = TrackedWriter::new(&mut writer, tracker, cancel);
-                tw.write_all(&data)?;
-                tracker.inc_files(1);
+        // The margin covers data that grows when it cannot be compressed.
+        let large = item.size >= u64::from(u32::MAX) - 64 * 1024 * 1024;
+        writer.start_file(&item.archive_path, file_options.large_file(large))?;
+        let mut file = File::open(&item.disk_path)?;
+        let mut tw = TrackedWriter::new(&mut writer, tracker, cancel);
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
             }
-            PreparedZipPayload::StreamFromDisk => {
-                let opts = if fs::metadata(&entry.disk_path)?.len() > u32::MAX as u64 {
-                    file_options.large_file(true)
-                } else {
-                    file_options
-                };
-                writer.start_file(&entry.archive_path, opts)?;
-                let mut f = BufReader::with_capacity(1024 * 1024, File::open(&entry.disk_path)?);
-                let mut tw = TrackedWriter::new(&mut writer, tracker, cancel);
-                let mut buf = vec![0u8; 1024 * 1024];
-                loop {
-                    let n = f.read(&mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    tw.write_all(&buf[..n])?;
-                }
-                tracker.inc_files(1);
-            }
+            tw.write_all(&buf[..n])?;
         }
+        tracker.inc_files(1);
     }
 
     writer.finish()?;
@@ -298,6 +239,7 @@ pub fn extract_zip(
     }
 
     tracker.set_totals(file_indices.len() as u64, total_bytes);
+    let extraction = Extraction::new(archive_path, overwrite);
 
     let pool = build_rayon_pool(threads)?;
     let pw_owned = password.map(str::to_owned);
@@ -339,11 +281,16 @@ pub fn extract_zip(
                     if let Some(parent) = target.parent() {
                         fs::create_dir_all(parent)?;
                     }
+                    let (staged, file) = extraction.stage(&target)?;
                     let mut writer = TrackedWriter::new(
-                        BufWriter::with_capacity(1024 * 1024, File::create(&target)?),
+                        Limited {
+                            inner: BufWriter::with_capacity(1024 * 1024, file),
+                            budget: &extraction.budget,
+                        },
                         tracker,
                         cancel,
                     );
+                    // Reading to the end makes the zip library check the CRC or the AES MAC.
                     loop {
                         let n = entry.read(&mut copy_buf[..])?;
                         if n == 0 {
@@ -352,6 +299,8 @@ pub fn extract_zip(
                         writer.write_all(&copy_buf[..n])?;
                     }
                     writer.flush()?;
+                    drop(writer);
+                    extraction.commit(staged)?;
                     tracker.inc_files(1);
                     Ok(())
                 },

@@ -2707,6 +2707,7 @@ dependencies = [
  "serde",
  "sevenz-rust",
  "tar",
+ "tempfile",
  "thiserror 2.0.23",
  "unrar_sys",
  "walkdir",

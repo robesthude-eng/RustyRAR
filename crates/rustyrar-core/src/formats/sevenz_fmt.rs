@@ -12,6 +12,7 @@ use crate::model::{
 };
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedReader, TrackedWriter};
+use crate::safety::{Extraction, Limited};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
 use crate::RustyRarError;
 
@@ -146,6 +147,7 @@ pub fn extract_7z(
 
     let dest_owned = dest_dir.to_path_buf();
     let selected_owned = selected.to_vec();
+    let extraction = Extraction::new(archive_path, overwrite);
 
     reader
         .for_each_entries(|entry, r| {
@@ -174,17 +176,29 @@ pub fn extract_7z(
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
-            if target.exists() && !overwrite {
+            let (staged, file) = extraction
+                .stage(&target)
+                .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+            let mut writer = TrackedWriter::new(
+                Limited {
+                    inner: BufWriter::new(file),
+                    budget: &extraction.budget,
+                },
+                tracker,
+                cancel,
+            );
+            let written = io::copy(r, &mut writer)?;
+            writer.flush()?;
+            drop(writer);
+            // A damaged stream can end early without an error from the decoder.
+            if written != entry.size {
                 return Err(sevenz_rust::Error::other(format!(
-                    "target exists: {}",
-                    target.display()
+                    "damaged data: '{norm}' is incomplete"
                 )));
             }
-
-            let mut writer =
-                TrackedWriter::new(BufWriter::new(File::create(&target)?), tracker, cancel);
-            io::copy(r, &mut writer)?;
-            writer.flush()?;
+            extraction
+                .commit(staged)
+                .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
             tracker.inc_files(1);
             Ok(true)
         })
@@ -231,7 +245,14 @@ pub fn test_7z(
             tracker.set_current_file(entry.name());
             if !entry.is_directory() {
                 let mut sink = TrackedWriter::new(io::sink(), tracker, cancel);
-                bytes = bytes.saturating_add(io::copy(r, &mut sink)?);
+                let read = io::copy(r, &mut sink)?;
+                if read != entry.size {
+                    return Err(sevenz_rust::Error::other(format!(
+                        "damaged data: '{}' is incomplete",
+                        entry.name()
+                    )));
+                }
+                bytes = bytes.saturating_add(read);
                 tested += 1;
                 tracker.inc_files(1);
             }

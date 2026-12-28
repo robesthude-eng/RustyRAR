@@ -128,6 +128,58 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
     })
 }
 
+/// Compares the hash of the downloaded file with the release list (`sha256sum` format).
+/// A list that has no line for the file is a failure, not a pass.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn check_hash(list: &str, file_name: &str, actual: &str) -> Result<(), String> {
+    let expected = list
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hash = parts.next()?;
+            let name = parts.next()?.trim_start_matches('*');
+            (name.eq_ignore_ascii_case(file_name) && hash.len() == 64).then_some(hash)
+        })
+        .ok_or_else(|| "the checksum list has no line for the installer".to_owned())?;
+    if actual.trim().eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err("the installer does not match its SHA-256 checksum".to_owned())
+    }
+}
+
+#[cfg(windows)]
+fn run_powershell(script: &str) -> Result<String, String> {
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("failed to start PowerShell: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(windows)]
+fn verify_download(file: &std::path::Path, installer_url: &str, name: &str) -> Result<(), String> {
+    let (release, _) = installer_url
+        .rsplit_once('/')
+        .ok_or_else(|| "invalid installer URL".to_owned())?;
+    let url = format!("{release}/SHA256SUMS.txt").replace('\'', "''");
+    let list = run_powershell(&format!(
+        "$ProgressPreference='SilentlyContinue'; \
+         $r = Invoke-WebRequest -Uri '{url}' -UseBasicParsing -TimeoutSec 30; \
+         if ($r.Content -is [byte[]]) {{ [Text.Encoding]::UTF8.GetString($r.Content) }} else {{ $r.Content }}"
+    ))
+    .map_err(|e| format!("cannot download the checksum list: {e}"))?;
+    let path = file.to_string_lossy().replace('\'', "''");
+    let actual = run_powershell(&format!(
+        "(Get-FileHash -LiteralPath '{path}' -Algorithm SHA256).Hash"
+    ))?;
+    check_hash(&list, name, &actual)
+}
+
 #[cfg(windows)]
 pub fn download_and_launch_installer(
     installer_url: &str,
@@ -159,6 +211,12 @@ pub fn download_and_launch_installer(
     if !dl.status.success() || !temp_path.exists() {
         let stderr = String::from_utf8_lossy(&dl.stderr);
         return Err(format!("update download failed: {}", stderr.trim()));
+    }
+
+    // The installer runs silently, so it must match the SHA-256 list of its release.
+    if let Err(reason) = verify_download(&temp_path, installer_url, &safe_name) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(reason);
     }
 
     let relaunch_exe = std::env::current_exe()
@@ -198,5 +256,14 @@ mod tests {
         assert!(is_newer("v1.0.0", "0.9.9"));
         assert!(!is_newer("0.2.0", "0.2.0"));
         assert!(!is_newer("0.1.9", "0.2.0"));
+    }
+
+    #[test]
+    fn update_is_refused_without_a_matching_checksum() {
+        let hash = "0123456789abcdef".repeat(4);
+        let list = format!("{hash}  setup.exe\n");
+        assert!(check_hash(&list, "setup.exe", &hash.to_uppercase()).is_ok());
+        assert!(check_hash(&list, "setup.exe", "").is_err());
+        assert!(check_hash(&list, "other.exe", &hash).is_err());
     }
 }

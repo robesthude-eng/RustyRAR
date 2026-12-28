@@ -211,6 +211,37 @@ fn update_folder() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+/// Compares the hash of the downloaded file with the release list. A list that has no
+/// line for the file is a failure, not a pass.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn check_hash(list: &str, file_name: &str, actual: &str) -> Result<(), String> {
+    let expected = find_checksum(list, file_name)
+        .ok_or_else(|| "в списке контрольных сумм нет файла обновления".to_owned())?;
+    if actual.trim().eq_ignore_ascii_case(&expected) {
+        Ok(())
+    } else {
+        Err("файл обновления не совпадает с контрольной суммой".to_owned())
+    }
+}
+
+#[cfg(windows)]
+fn verify_download(dest: &std::path::Path, name: &str, checksums_url: Option<&str>) -> Result<(), String> {
+    let url = checksums_url
+        .ok_or_else(|| "у релиза нет списка SHA-256, обновление отменено".to_owned())?;
+    let url_esc = url.replace('\'', "''");
+    let list = run_powershell(&format!(
+        "$ProgressPreference='SilentlyContinue'; \
+         $r = Invoke-WebRequest -Uri '{url_esc}' -UseBasicParsing -TimeoutSec 30; \
+         if ($r.Content -is [byte[]]) {{ [Text.Encoding]::UTF8.GetString($r.Content) }} else {{ $r.Content }}"
+    ))
+    .map_err(|e| format!("не удалось скачать список SHA-256: {e}"))?;
+    let dest_str = dest.to_string_lossy().replace('\'', "''");
+    let actual = run_powershell(&format!(
+        "(Get-FileHash -LiteralPath '{dest_str}' -Algorithm SHA256).Hash"
+    ))?;
+    check_hash(&list, name, &actual)
+}
+
 /// Downloads the installer, checks its SHA-256 against the release list, and
 /// starts it with its normal window. This function does not hide the installer
 /// and does not delete it, so antivirus programs see a normal program start.
@@ -253,35 +284,11 @@ pub fn download_and_launch_installer(
         return Err("update download failed: the file is missing".to_owned());
     }
 
-    // Check the file against the published SHA-256 before it runs.
-    if let Some(url) = checksums_url {
-        let url_esc = url.replace('\'', "''");
-        // Write checksums to temp file for reliable reading
-        let tmp = std::env::temp_dir().join("rustyrar_checksums.txt");
-        let tmp_str = tmp.display().to_string().replace('\\', "\\\\");
-        let fetch = format!(
-            "$ProgressPreference='SilentlyContinue'; \
-             Invoke-WebRequest -Uri '{url_esc}' -OutFile '{tmp_str}' -UseBasicParsing -TimeoutSec 30"
-        );
-        if run_powershell(&fetch).is_ok() {
-            if let Ok(list) = std::fs::read_to_string(&tmp) {
-                if let Some(expected) = find_checksum(&list, &safe_name) {
-                    let actual = run_powershell(&format!(
-                        "(Get-FileHash -LiteralPath '{dest_str}' -Algorithm SHA256).Hash"
-                    ))
-                    .unwrap_or_default()
-                    .trim()
-                    .to_ascii_lowercase();
-                    if !actual.is_empty() && actual != expected {
-                        let _ = std::fs::remove_file(&dest);
-                        let _ = std::fs::remove_file(&tmp);
-                        return Err("файл обновления не совпадает с контрольной суммой".to_owned());
-                    }
-                }
-            }
-            let _ = std::fs::remove_file(&tmp);
-        }
-        // If checksums unavailable, continue anyway — better to install than block
+    // Check the file against the published SHA-256 before it runs. Without a
+    // successful check the installer is deleted and never started.
+    if let Err(reason) = verify_download(&dest, &safe_name, checksums_url) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(reason);
     }
 
     // Start the installer with its normal windows. The user sees every step.
@@ -321,5 +328,14 @@ mod tests {
         assert!(is_newer("v1.0.0", "0.9.9"));
         assert!(!is_newer("0.2.0", "0.2.0"));
         assert!(!is_newer("0.1.9", "0.2.0"));
+    }
+
+    #[test]
+    fn update_is_refused_without_a_matching_checksum() {
+        let hash = "0123456789abcdef".repeat(4);
+        let list = format!("{hash}  setup.exe\n");
+        assert!(check_hash(&list, "setup.exe", &hash.to_uppercase()).is_ok());
+        assert!(check_hash(&list, "setup.exe", "").is_err());
+        assert!(check_hash(&list, "other.exe", &hash).is_err());
     }
 }

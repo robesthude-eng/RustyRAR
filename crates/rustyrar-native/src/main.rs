@@ -15,7 +15,7 @@ use eframe::egui::{
     Rounding, ScrollArea, Stroke, Vec2,
 };
 use rustyrar_core::{
-    create_archive, extract_archive, list_archive, test_archive, ArchiveEntry, ArchiveFormat,
+    check_delete_is_safe, create_archive, delete_sources, extract_archive, list_archive, test_archive, ArchiveEntry, ArchiveFormat,
     ArchiveListing, CancelToken, CompressionLevel, CreateOptions, ExtractOptions, ExtractTarget, RarOptions,
     OperationSummary, ProgressTracker, RustyRarError, TestSummary,
 };
@@ -1057,7 +1057,7 @@ impl RustyRarApp {
         delete_source: bool,
         rar: RarOptions,
     ) {
-        let to_delete = delete_source.then(|| inputs.clone());
+        let to_delete = delete_source.then(|| (inputs.clone(), password.clone()));
         self.cancel = CancelToken::new();
         self.quick_close_at = None;
         let cancel = self.cancel.clone();
@@ -1091,10 +1091,22 @@ impl RustyRarApp {
                 threads: 0,
                 rar,
             };
-            let res = create_archive(&opts, &tracker, &cancel).map_err(|e| e.to_string());
+            // Refuse an unsafe "compress and delete" before anything is written.
+            let safe = match &to_delete {
+                Some((paths, _)) => check_delete_is_safe(paths, &opts.output_path),
+                None => Ok(()),
+            };
+            let res = safe
+                .and_then(|()| create_archive(&opts, &tracker, &cancel))
+                .map_err(|e| e.to_string());
             // The source goes away only after the archive is complete.
             let res = match (res, to_delete) {
-                (Ok(sum), Some(paths)) => match Self::delete_sources(&paths) {
+                (Ok(sum), Some((paths, pw))) => match delete_sources(
+                    &paths,
+                    &sum.output_path,
+                    pw.as_deref().filter(|p| !p.is_empty()),
+                    &cancel,
+                ) {
                     Ok(()) => Ok(sum),
                     Err(e) => Err(format!(
                         "Archive created, but the source was not deleted: {e}"
@@ -1127,21 +1139,6 @@ impl RustyRarApp {
             };
             s.result = Some(OpResult::Create(res));
         });
-    }
-
-    /// Removes the source files and folders of a finished "compress and delete" job.
-    fn delete_sources(inputs: &[PathBuf]) -> Result<(), String> {
-        for p in inputs {
-            let res = if p.is_dir() {
-                std::fs::remove_dir_all(p)
-            } else {
-                std::fs::remove_file(p)
-            };
-            if let Err(e) = res {
-                return Err(format!("{}: {e}", p.display()));
-            }
-        }
-        Ok(())
     }
 
     fn start_test(&mut self, archive_path: PathBuf) {

@@ -28,6 +28,13 @@ pub fn sanitize_extract_path(dest_root: &Path, raw_entry_path: &str) -> Result<P
                 reason: format!("reserved Windows device name '{segment}'"),
             });
         }
+        // These names are ordinary on Linux and macOS, so only Windows refuses them.
+        if cfg!(windows) && is_windows_altered_name(segment) {
+            return Err(RustyRarError::UnsafePath {
+                entry: raw_entry_path.to_owned(),
+                reason: format!("Windows would change the name '{segment}'"),
+            });
+        }
         out.push(segment);
     }
 
@@ -200,34 +207,28 @@ pub fn verify_contained_path(
     Ok(())
 }
 
+/// `:` opens an alternate data stream, and Windows silently drops trailing dots and spaces.
+fn is_windows_altered_name(segment: &str) -> bool {
+    segment.contains(':') || segment.ends_with('.') || segment.ends_with(' ')
+}
+
 fn is_windows_reserved_name(segment: &str) -> bool {
-    let stem = segment.split('.').next().unwrap_or(segment);
-    let upper = stem.to_ascii_uppercase();
-    matches!(
+    // "CON .txt" is the console device too: Windows ignores the spaces before the dot.
+    let stem = segment.split(['.', ':']).next().unwrap_or(segment);
+    let upper = stem.trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(
         upper.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"))
+        .is_some_and(|port| {
+            let mut chars = port.chars();
+            matches!(chars.next(), Some('0'..='9' | '¹' | '²' | '³')) && chars.next().is_none()
+        })
 }
 
 #[cfg(test)]
@@ -265,5 +266,19 @@ mod tests {
 
         let win_sep = sanitize_extract_path(dir.path(), "docs\\readme.md").unwrap();
         assert!(win_sep.ends_with(Path::new("docs").join("readme.md")));
+    }
+
+    #[test]
+    fn detects_windows_special_names() {
+        for name in ["CON .txt", "com¹", "LPT³.log", "conin$", "NUL:x"] {
+            assert!(is_windows_reserved_name(name), "{name}");
+        }
+        for name in ["file.txt:hidden", "trail.exe.", "space "] {
+            assert!(is_windows_altered_name(name), "{name}");
+        }
+        for name in ["console.log", "COM10", "company", ".gitignore"] {
+            assert!(!is_windows_reserved_name(name), "{name}");
+            assert!(!is_windows_altered_name(name), "{name}");
+        }
     }
 }

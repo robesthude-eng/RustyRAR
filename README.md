@@ -8,7 +8,7 @@ Written in Rust. <a href="#building-from-source">Build from source</a>.</p>
 <p align="center">
   <a href="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml"><img src="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml/badge.svg" alt="RAR CI status"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-9a3412" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/Rust-Tauri%20v2-9a3412" alt="Built with Rust and Tauri v2">
+  <img src="https://img.shields.io/badge/Rust-egui-9a3412" alt="Built with Rust and egui">
   <img src="https://img.shields.io/badge/license-MIT-9a3412" alt="MIT license">
 </p>
 
@@ -20,14 +20,7 @@ Written in Rust. <a href="#building-from-source">Build from source</a>.</p>
 
 ### Download
 
-No release is published yet. Every push builds the Windows installer and binaries in CI.
-
-| | Windows x64 |
-| --- | --- |
-| **Installer (per-user, no admin)** | `RustyRAR-setup-windows-x64` artifact in the latest successful run |
-| **CLI and GUI binaries** | `rustyrar-windows-x64` artifact in the same run |
-
-[Open the RAR CI workflow](https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml) → latest run → **Artifacts**. Artifacts need a GitHub login and expire after 30 days.
+[**Latest release**](https://github.com/robesthude-eng/RustyRAR/releases/latest): a per-user Windows installer (no admin rights), a macOS DMG and `SHA256SUMS.txt`. Releases can lag behind `main`; CI builds of every push are in the [RAR CI workflow](https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml) artifacts.
 
 </div>
 
@@ -37,7 +30,7 @@ No release is published yet. Every push builds the Windows installer and binarie
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>8+</h3>archive formats<br><sub>ZIP, RAR, 7Z, TAR, GZ, ZST</sub></td>
-    <td align="center" width="25%"><h3>1 MB</h3>buffered ZIP I/O<br><sub>+ Rayon & multi-threaded Zstd</sub></td>
+    <td align="center" width="25%"><h3>1 MB</h3>streaming ZIP I/O<br><sub>+ parallel extraction & multi-threaded Zstd</sub></td>
     <td align="center" width="25%"><h3>AES-256</h3>encrypted archives<br><sub>create & extract safely</sub></td>
     <td align="center" width="25%"><h3>0</h3>ads, popups, or telemetry<br><sub>free and open source</sub></td>
   </tr>
@@ -55,21 +48,21 @@ Right-click any archive in Windows Explorer and choose **Extract Here**, **Extra
 
 ## Why RustyRAR
 
-- **Clean, non-freezing UI.** Compression, extraction, previews, and integrity checks run off the UI thread with instant **Pause / Resume** and cooperative **Cancel**.
+- **Clean, non-freezing UI.** Compression, extraction, and integrity checks run off the UI thread with instant **Pause / Resume** and cooperative **Cancel**.
 - **Built-in one-click updates.** RustyRAR checks GitHub Releases silently on startup, notifies you in the title bar when a new version is available, and updates itself in-place from **Settings -> Updates**.
 - **Supported archives only.** The disk browser hides unrelated files (images, videos, etc.) so folders stay focused on archives you can open and extract.
-- **Quick Look preview.** Inspect text, source code, images, or binary hex dumps right inside an archive before extracting.
-- **Drag and drop both ways.** Drop archives to open them, drop files/folders to compress them, or drag selected archive entries straight out to Windows Explorer.
+- **Your files are safe on failure.** Output is written to a temporary file and renamed only after it is complete and its checksums pass. A damaged archive, an error or **Cancel** leaves existing files as they were. **Compress and delete** verifies the archive first. Extraction has limits against archive bombs and keeps the Windows Mark-of-the-Web.
+- **Drag and drop.** Drop archives to open them, or files and folders to compress them.
 - **Zip-Slip protection.** Every extracted path is strictly sanitized against `..`, drive letters, UNC paths, NUL bytes, Windows reserved device names, and escaping symlinks.
 - **Native Windows shell integration.** Reversible per-user (HKCU) right-click menu entries (**Open with RustyRAR**, **Extract Here**, **Extract to Folder**, **Compress with RustyRAR**) plus registration inside Windows' native **Open with...** dialog.
 
 ## Supported Formats
 
-| Format | Browse & Preview | Extract | Create | AES-256 Encryption |
+| Format | Browse | Extract | Create | AES-256 Encryption |
 | --- | :---: | :---: | :---: | :---: |
 | `.zip` | Yes | Yes | Yes | Create & Extract |
 | `.7z` | Yes | Yes | Yes | Create & Extract |
-| `.rar` | Yes | Yes | Yes (RAR5, via `rar-rs`) | Create & Extract (password, encrypted names, multi-volume, recovery record, repair) |
+| `.rar` | Yes | Yes | Yes (RAR5, via `rar-rs`) | Create & Extract (password, encrypted names, multi-volume, recovery record; repair is not in the GUI yet) |
 | `.tar` | Yes | Yes | Yes | - |
 | `.tar.gz` / `.tgz` | Yes | Yes | Yes | - |
 | `.tar.zst` / `.tzst` | Yes | Yes | Yes | - |
@@ -88,7 +81,7 @@ Right-click any archive in Windows Explorer and choose **Extract Here**, **Extra
 
 Both executables share the same Rust engine (`rustyrar-core`):
 
-- **`rustyrar-desktop.exe`** — Visual desktop explorer, preview pane, drag-and-drop, standalone extraction box, themes (Light / Dark / Soft Gray), and built-in updater.
+- **`rustyrar-desktop.exe`** — Native egui archive explorer with drag-and-drop, standalone extraction box, themes, and built-in updater. Source: `crates/rustyrar-native`.
 - **`rustyrar.exe`** — Fast, zero-dependency terminal CLI for scripts and automation.
 
 ```powershell
@@ -99,12 +92,17 @@ rustyrar.exe extract bundle.rar --here
 rustyrar.exe test bundle.zip
 ```
 
+## Releases
+
+A push to `main` does not publish anything. To release, run the **Bump Version** workflow (it raises the version, tags it and starts **Release**), or push a `v*` tag yourself.
+
 ## Workspace Layout
 
 ```text
 crates/rustyrar-core   Standalone Rust archive, encryption & security engine
 crates/rustyrar-cli    Standalone command-line tool (rustyrar.exe)
-desktop/               Tauri v2 + React + TypeScript + Tailwind + shadcn/ui + GSAP GUI
+crates/rustyrar-native  Native egui GUI that releases ship (separate Cargo workspace)
+desktop/               Older Tauri v2 + React GUI (not shipped in releases)
 scripts/               NSIS Windows installer & HKCU context menu scripts
 design-system/         Color, spacing, and typography tokens
 docs/                  Brand guidelines
@@ -146,17 +144,15 @@ cargo test --locked -p rustyrar-core -p rustyrar-cli
 cargo test --release --locked --manifest-path crates/rustyrar-native/Cargo.toml --test linux -- --ignored
 ```
 
-### Windows (Tauri)
+### Windows
 
-Requires Windows 10/11, Rust (stable), Node.js, and optionally NSIS 3.x for the installer:
+Requires Windows 10/11, Rust (stable), and optionally NSIS 3.x for the installer:
 
 ```powershell
-cd desktop
-npm install
-npm run build
-cd ..
-cargo test --workspace
-cargo build --release -p rustyrar-cli -p rustyrar-desktop
+cargo test -p rustyrar-core -p rustyrar-cli
+cargo build --release -p rustyrar-cli
+cargo build --release --manifest-path crates/rustyrar-native/Cargo.toml
+copy crates\rustyrar-native\target\release\rustyrar-desktop.exe target\release\
 makensis scripts\installer.nsi
 ```
 
@@ -171,11 +167,11 @@ makensis "/DWINPTHREAD_DLL=C:\msys64\ucrt64\bin\libwinpthread-1.dll" scripts\ins
 
 ## Privacy
 
-RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/robesthude-eng/RustyRAR/releases/latest` for updates (and to download the installer when you click **Update now**). The updater verifies the SHA-256 checksum before it starts an installer.
+RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/robesthude-eng/RustyRAR/releases/latest` for updates (and to download the installer when you click **Update now**). The updater starts an installer only when its SHA-256 matches the list published with the release.
 
 ## Acknowledgements
 
-UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, Tauri v2, React, Tailwind CSS, shadcn/ui, GSAP, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
+UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, egui, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
 
 ## Author & License
 

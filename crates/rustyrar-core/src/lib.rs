@@ -1,13 +1,16 @@
+mod cleanup;
 pub mod detect;
 pub mod formats;
 pub mod model;
 pub mod ops;
 pub mod preview;
 pub mod progress;
+mod safety;
 pub mod security;
 
 use thiserror::Error;
 
+pub use cleanup::{check_delete_is_safe, delete_sources};
 pub use detect::{archive_folder_stem, detect_by_extension, detect_format};
 pub use model::{
     ArchiveEntry, ArchiveFormat, ArchiveListing, CompressionLevel, CreateOptions, ExtractOptions,

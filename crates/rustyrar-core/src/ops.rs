@@ -7,6 +7,7 @@ use crate::model::{
     PreviewContent, RepairSummary, TestSummary,
 };
 use crate::progress::{CancelToken, ProgressTracker};
+use crate::safety::{parent_of, same_file, TEMP_PREFIX};
 use crate::RustyRarError;
 
 /// Inspect an archive's contents without extracting it to disk.
@@ -114,13 +115,59 @@ pub fn extract_archive(
     cancelled_or(result, cancel)
 }
 
+/// Runs `write` against a file in a temporary folder next to `output`, and moves the result
+/// into place only after it succeeded. A failed or cancelled operation leaves an existing
+/// file as it was. `write` returns the path of the main file it made (the first volume of a
+/// split archive); the returned path is its final place.
+fn write_staged<T>(
+    output: &Path,
+    write: impl FnOnce(&Path) -> Result<(T, PathBuf), RustyRarError>,
+) -> Result<(T, PathBuf), RustyRarError> {
+    let name = output
+        .file_name()
+        .ok_or_else(|| RustyRarError::InvalidInput("output has no file name".to_owned()))?;
+    let parent = parent_of(output);
+    std::fs::create_dir_all(parent)?;
+    let stage = tempfile::Builder::new()
+        .prefix(TEMP_PREFIX)
+        .tempdir_in(parent)?;
+    let (value, primary) = write(&stage.path().join(name))?;
+    let primary_name = primary.file_name().unwrap_or(name).to_owned();
+    for entry in std::fs::read_dir(stage.path())? {
+        let entry = entry?;
+        std::fs::rename(entry.path(), parent.join(entry.file_name()))?;
+    }
+    let final_path = if primary_name == name {
+        output.to_path_buf()
+    } else {
+        parent.join(primary_name)
+    };
+    Ok((value, final_path))
+}
+
+fn reject_output_as_input(output: &Path, inputs: &[PathBuf]) -> Result<(), RustyRarError> {
+    if inputs.iter().any(|input| same_file(input, output)) {
+        return Err(RustyRarError::InvalidInput(format!(
+            "the output file is also an input: {}",
+            output.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Repair a damaged `.rar` archive from its recovery record, writing the result to `output_path`.
 pub fn repair_rar(
     archive_path: &Path,
     output_path: &Path,
     password: Option<&str>,
 ) -> Result<RepairSummary, RustyRarError> {
-    rar_fmt::repair_rar(archive_path, output_path, password)
+    reject_output_as_input(output_path, &[archive_path.to_path_buf()])?;
+    let (mut summary, path) = write_staged(output_path, |staged| {
+        let summary = rar_fmt::repair_rar(archive_path, staged, password)?;
+        Ok((summary, staged.to_path_buf()))
+    })?;
+    summary.output_path = path;
+    Ok(summary)
 }
 
 /// Create an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tar.zst`, `.gz`, `.zst`) with optional
@@ -144,10 +191,12 @@ pub fn create_archive(
         )));
     }
 
-    let result = match opts.format {
+    reject_output_as_input(&opts.output_path, &opts.inputs)?;
+
+    let write = |output_path: &Path| match opts.format {
         ArchiveFormat::Zip => zip_fmt::create_zip(
             &opts.inputs,
-            &opts.output_path,
+            output_path,
             opts.level,
             pw,
             opts.threads,
@@ -156,7 +205,7 @@ pub fn create_archive(
         ),
         ArchiveFormat::SevenZ => sevenz_fmt::create_7z(
             &opts.inputs,
-            &opts.output_path,
+            output_path,
             opts.level,
             pw,
             tracker,
@@ -164,7 +213,7 @@ pub fn create_archive(
         ),
         ArchiveFormat::Tar | ArchiveFormat::TarGz | ArchiveFormat::Gz => tar_fmt::create_tar_or_gz(
             &opts.inputs,
-            &opts.output_path,
+            output_path,
             opts.format,
             opts.level,
             tracker,
@@ -172,7 +221,7 @@ pub fn create_archive(
         ),
         ArchiveFormat::Zst | ArchiveFormat::TarZst => zstd_fmt::create_zst(
             &opts.inputs,
-            &opts.output_path,
+            output_path,
             opts.format,
             opts.level,
             opts.threads,
@@ -181,7 +230,7 @@ pub fn create_archive(
         ),
         ArchiveFormat::Rar => rar_fmt::create_rar(
             &opts.inputs,
-            &opts.output_path,
+            output_path,
             &opts.rar,
             opts.level,
             pw,
@@ -189,6 +238,17 @@ pub fn create_archive(
             cancel,
         ),
     };
+
+    let result = write_staged(&opts.output_path, |staged| {
+        let summary = write(staged)?;
+        cancel.check()?;
+        let primary = summary.output_path.clone();
+        Ok((summary, primary))
+    })
+    .map(|(mut summary, path)| {
+        summary.output_path = path;
+        summary
+    });
     cancelled_or(result, cancel)
 }
 

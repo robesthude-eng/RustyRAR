@@ -1,6 +1,6 @@
 const INSTALL_TABS = {
   installer: {
-    cmd: 'Download RustyRAR-setup-windows-x64 from the latest run: https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml',
+    cmd: 'Download the installer: https://github.com/robesthude-eng/RustyRAR/releases/latest',
     hint: 'Per-user installer, no admin needed. Artifacts need a GitHub login and expire after 30 days. Open the <a id="direct-installer" href="https://github.com/robesthude-eng/RustyRAR/actions/workflows/rar-ci.yml">RAR CI workflow</a>.',
   },
   cli: {
@@ -8,7 +8,7 @@ const INSTALL_TABS = {
     hint: 'Standalone terminal tool (rustyrar.exe). See <a href="#cli">CLI examples below</a>.',
   },
   source: {
-    cmd: "git clone https://github.com/robesthude-eng/RustyRAR.git && cd RustyRAR/desktop && npm ci && npm run build && cd .. && cargo build --release -p rustyrar-cli",
+    cmd: "git clone https://github.com/robesthude-eng/RustyRAR.git && cd RustyRAR && cargo build --release -p rustyrar-cli && cargo build --release --manifest-path crates/rustyrar-native/Cargo.toml",
     hint: "Requires Rust stable, Node.js 20, and Windows 10/11 with MSVC build tools. Run <code>cargo test --workspace</code> to verify.",
   },
 };

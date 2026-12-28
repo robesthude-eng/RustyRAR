@@ -20,6 +20,7 @@ use crate::model::{
 };
 use crate::preview::build_preview;
 use crate::progress::{CancelToken, ProgressTracker};
+use crate::safety::{Budget, Extraction};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
 use crate::RustyRarError;
 
@@ -54,6 +55,8 @@ struct RarEntryMeta {
     file_crc: u32,
 }
 
+const MAX_COLLECT_BYTES: usize = 32 * 1024 * 1024;
+
 /// State that the UnRAR data callback fills while one entry is unpacked.
 struct StreamSink<'a> {
     tracker: &'a ProgressTracker,
@@ -65,6 +68,8 @@ struct StreamSink<'a> {
     volume_dir: &'a Path,
     written: u64,
     failed: Option<String>,
+    /// Unpack limits, set while extracting.
+    budget: Option<&'a Budget>,
 }
 
 /// Called by UnRAR for every block of unpacked data. Returning -1 stops the operation.
@@ -87,13 +92,21 @@ extern "C" fn stream_callback(
         return -1;
     }
     let data = unsafe { std::slice::from_raw_parts(p1 as *const u8, p2 as usize) };
+    if let Some(budget) = sink.budget
+        && let Err(err) = budget.add_bytes(data.len() as u64)
+    {
+        sink.failed = Some(err.to_string());
+        return -1;
+    }
     if let Some(out) = sink.writer.as_mut()
         && let Err(err) = out.write_all(data) {
             sink.failed = Some(err.to_string());
             return -1;
         }
     if let Some(buf) = sink.collect.as_mut() {
-        buf.extend_from_slice(data);
+        // Keep only what a preview can show, so a huge entry cannot fill the memory.
+        let room = MAX_COLLECT_BYTES.saturating_sub(buf.len());
+        buf.extend_from_slice(&data[..data.len().min(room)]);
     }
     sink.written += data.len() as u64;
     sink.tracker.inc_bytes(data.len() as u64);
@@ -366,6 +379,7 @@ pub fn extract_rar(
     }
 
     let volume_dir = volume_dir_of(archive_path);
+    let extraction = Extraction::new(archive_path, overwrite);
     walk_rar_archive(archive_path, password, |handle, meta| {
         cancel.check()?;
         let norm = normalize_archive_entry_path(&meta.raw_name)?;
@@ -382,12 +396,9 @@ pub fn extract_rar(
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        if target.exists() && !overwrite {
-            return Err(RustyRarError::AlreadyExists(target.display().to_string()));
-        }
-
-        let file = File::create(&target)?;
+        let (staged, file) = extraction.stage(&target)?;
         let mut sink = StreamSink {
+            budget: Some(&extraction.budget),
             volume_dir: &volume_dir,
             collect: None,
             tracker,
@@ -406,8 +417,11 @@ pub fn extract_rar(
             out.flush()?;
         }
         result?;
-        if sink.written < meta.unpacked_size {
-            tracker.inc_bytes(meta.unpacked_size - sink.written);
+        let written = sink.written;
+        drop(sink);
+        extraction.commit(staged)?;
+        if written < meta.unpacked_size {
+            tracker.inc_bytes(meta.unpacked_size - written);
         }
         tracker.inc_files(1);
         Ok(())
@@ -450,6 +464,7 @@ pub fn test_rar(
             return skip_entry(handle);
         }
         let mut sink = StreamSink {
+            budget: None,
             volume_dir: &volume_dir,
             collect: None,
             tracker,
@@ -502,6 +517,7 @@ pub fn preview_rar(
         let tracker = ProgressTracker::noop("preview");
         let cancel = CancelToken::new();
         let mut sink = StreamSink {
+            budget: None,
             volume_dir: &volume_dir,
             collect: Some(Vec::with_capacity(meta.unpacked_size.min(4 * 1024 * 1024) as usize)),
             tracker: &tracker,

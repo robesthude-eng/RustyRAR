@@ -9,6 +9,7 @@ use crate::model::{
 };
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedReader, TrackedWriter};
+use crate::safety::{Extraction, Limited};
 use crate::security::sanitize_extract_path;
 use crate::RustyRarError;
 
@@ -66,6 +67,7 @@ pub fn create_zst(
 
         let out_file = BufWriter::new(File::create(output_path)?);
         let mut encoder = zstd::stream::write::Encoder::new(out_file, level.zstd_level())?;
+        encoder.include_checksum(true)?;
         let _ = encoder.multithread(worker_count);
 
         let mut reader = TrackedReader::new(BufReader::new(File::open(src)?), tracker, cancel);
@@ -91,6 +93,7 @@ pub fn create_zst(
 
     let out_file = BufWriter::new(File::create(output_path)?);
     let mut encoder = zstd::stream::write::Encoder::new(out_file, level.zstd_level())?;
+    encoder.include_checksum(true)?;
     let _ = encoder.multithread(worker_count);
 
     let mut builder = Builder::new(encoder);
@@ -122,20 +125,24 @@ pub fn extract_zst(
 
     let out_name = zst_inner_name(archive_path);
     let target = sanitize_extract_path(dest_dir, &out_name)?;
-    if target.exists() && !overwrite {
-        return Err(RustyRarError::AlreadyExists(target.display().to_string()));
-    }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
     tracker.set_totals(1, fs::metadata(archive_path)?.len());
     tracker.set_current_file(&out_name);
 
     let mut decoder = zstd::stream::read::Decoder::new(BufReader::new(File::open(archive_path)?))?;
-    let mut writer = TrackedWriter::new(BufWriter::new(File::create(&target)?), tracker, cancel);
+    let extraction = Extraction::new(archive_path, overwrite);
+    let (staged, file) = extraction.stage(&target)?;
+    let mut writer = TrackedWriter::new(
+        Limited {
+            inner: BufWriter::new(file),
+            budget: &extraction.budget,
+        },
+        tracker,
+        cancel,
+    );
     io::copy(&mut decoder, &mut writer)?;
     writer.flush()?;
+    drop(writer);
+    extraction.commit(staged)?;
 
     tracker.inc_files(1);
     tracker.finish();

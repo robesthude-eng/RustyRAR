@@ -4,13 +4,14 @@ pub mod tar_fmt;
 pub mod zip_fmt;
 pub mod zstd_fmt;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::model::{ArchiveEntry, ArchiveListing, ArchiveFormat};
 use crate::security::normalize_archive_entry_path;
+use crate::safety::TEMP_PREFIX;
 use crate::RustyRarError;
 
 /// Source item collected from disk for archiving.
@@ -22,6 +23,27 @@ pub struct InputItem {
     pub size: u64,
 }
 
+/// Reserves a name inside the archive. `false` means this item is already listed. Two
+/// different files with one name are an error, so that none of them is dropped silently.
+fn claim_name(
+    seen: &mut HashMap<String, PathBuf>,
+    name: &str,
+    disk_path: &Path,
+) -> Result<bool, RustyRarError> {
+    match seen.get(name) {
+        None => {
+            seen.insert(name.to_owned(), disk_path.to_path_buf());
+            Ok(true)
+        }
+        Some(first) if first == disk_path || (first.is_dir() && disk_path.is_dir()) => Ok(false),
+        Some(first) => Err(RustyRarError::InvalidInput(format!(
+            "'{}' and '{}' would get the same name in the archive: {name}",
+            first.display(),
+            disk_path.display()
+        ))),
+    }
+}
+
 /// Recursively scan input paths with `walkdir` into clean relative archive entries.
 pub fn collect_input_items(inputs: &[PathBuf]) -> Result<(Vec<InputItem>, u64), RustyRarError> {
     if inputs.is_empty() {
@@ -31,7 +53,7 @@ pub fn collect_input_items(inputs: &[PathBuf]) -> Result<(Vec<InputItem>, u64), 
     }
 
     let mut items = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen: HashMap<String, PathBuf> = HashMap::new();
     let mut total_bytes = 0u64;
 
     for raw_input in inputs {
@@ -49,7 +71,7 @@ pub fn collect_input_items(inputs: &[PathBuf]) -> Result<(Vec<InputItem>, u64), 
                 .and_then(|s| s.to_str())
                 .ok_or_else(|| RustyRarError::InvalidInput("invalid input filename".to_owned()))?;
             let archive_path = normalize_archive_entry_path(file_name)?;
-            if seen.insert(archive_path.clone()) {
+            if claim_name(&mut seen, &archive_path, raw_input)? {
                 let size = fs::metadata(raw_input)?.len();
                 total_bytes = total_bytes.saturating_add(size);
                 items.push(InputItem {
@@ -63,7 +85,14 @@ pub fn collect_input_items(inputs: &[PathBuf]) -> Result<(Vec<InputItem>, u64), 
         }
 
         // Directory: walk recursively including the root folder name.
-        for entry_res in WalkDir::new(raw_input).follow_links(false) {
+        let walker = WalkDir::new(raw_input)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                // Our own unfinished output must never be archived.
+                e.depth() == 0 || !e.file_name().to_string_lossy().starts_with(TEMP_PREFIX)
+            });
+        for entry_res in walker {
             let entry = entry_res.map_err(|e| RustyRarError::Io(e.into()))?;
             // A symlink or junction inside the folder can point outside it. Its target's
             // bytes would then be archived under a name in the tree, so links are skipped.
@@ -79,7 +108,7 @@ pub fn collect_input_items(inputs: &[PathBuf]) -> Result<(Vec<InputItem>, u64), 
             if archive_path.is_empty() {
                 continue;
             }
-            if !seen.insert(archive_path.clone()) {
+            if !claim_name(&mut seen, &archive_path, entry.path())? {
                 continue;
             }
             let is_dir = entry.file_type().is_dir();
