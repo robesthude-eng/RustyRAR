@@ -52,6 +52,8 @@ Right-click any archive in Windows Explorer and choose **Extract Here**, **Extra
 - **Built-in one-click updates.** RustyRAR checks GitHub Releases silently on startup, notifies you in the title bar when a new version is available, and updates itself in-place from **Settings -> Updates**.
 - **Supported archives only.** The disk browser hides unrelated files (images, videos, etc.) so folders stay focused on archives you can open and extract.
 - **Your files are safe on failure.** Output is written to a temporary file and renamed only after it is complete and its checksums pass. A damaged archive, an error or **Cancel** leaves existing files as they were. **Compress and delete** verifies the archive first. Extraction has limits against archive bombs and keeps the Windows Mark-of-the-Web.
+- **Nothing is replaced without asking.** The app asks before extraction replaces files, and **Compress** from the file manager picks a free name. The CLI needs `--overwrite`.
+- **Dates and names survive.** Extraction restores modification times (and the executable bit from ZIP and TAR on Unix). ZIP names written in CP866 by Russian Windows are decoded correctly.
 - **Drag and drop.** Drop archives to open them, or files and folders to compress them.
 - **Zip-Slip protection.** Every extracted path is strictly sanitized against `..`, drive letters, UNC paths, NUL bytes, Windows reserved device names, and escaping symlinks.
 - **Native Windows shell integration.** Reversible per-user (HKCU) right-click menu entries (**Open with RustyRAR**, **Extract Here**, **Extract to Folder**, **Compress with RustyRAR**) plus registration inside Windows' native **Open with...** dialog.
@@ -73,7 +75,8 @@ Right-click any archive in Windows Explorer and choose **Extract Here**, **Extra
 
 - RAR creation uses the pure-Rust [`rar-rs`](https://crates.io/crates/rar-rs) crate (BSD-2-Clause). It does not use UnRAR source code and does not embed `Rar.exe`. Options: level 0–5, solid mode, password, header encryption, volume size, and recovery-record percent. Reading uses the UnRAR library through `unrar_sys`.
 - RAR4 creation: the library writer is covered by a test, but RustyRAR does not offer RAR4 in its UI or CLI. New archives are RAR5.
-- Compatibility of created archives with WinRAR has not been tested. Verified: reading them through `unrar_sys` (UnRAR code) and `libarchive`.
+- Created archives (normal, solid, encrypted names, multi-volume with recovery record) were checked with the official UnRAR 7.20 for Linux. The Windows WinRAR GUI has not been tested.
+- Every new RAR archive is read back before it replaces anything. The dictionary is limited to 1 MiB because `rar-rs` writes damaged data with larger ones.
 - If `rar-rs` is missing from the build, RAR creation returns a clear error. The app does not fall back to an external `Rar.exe`.
 - RAR and WinRAR are trademarks of RARLAB. RustyRAR is not affiliated with or endorsed by RARLAB. Third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

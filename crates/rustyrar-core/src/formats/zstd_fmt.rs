@@ -130,7 +130,9 @@ pub fn extract_zst(
 
     let mut decoder = zstd::stream::read::Decoder::new(BufReader::new(File::open(archive_path)?))?;
     let extraction = Extraction::new(archive_path, overwrite);
-    let (staged, file) = extraction.stage(&target)?;
+    let (mut staged, file) = extraction.stage(&target)?;
+    let modified = fs::metadata(archive_path).and_then(|m| m.modified()).ok();
+    staged.set_metadata(modified, None);
     let mut writer = TrackedWriter::new(
         Limited {
             inner: BufWriter::new(file),

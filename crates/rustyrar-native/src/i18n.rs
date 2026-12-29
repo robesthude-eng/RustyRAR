@@ -204,6 +204,9 @@ pub fn trf(lang: Language, key: &str, args: &[&str]) -> String {
 }
 
 static ES: &[(&str, &str)] = &[
+    ("Replace existing files?", "¿Reemplazar los archivos existentes?"),
+    ("{} files already exist, for example {}", "Ya existen {} archivos, por ejemplo {}"),
+    ("Replace", "Reemplazar"),
     ("Expand all", "Expandir todo"),
     ("Collapse all", "Contraer todo"),
     ("Opening nested archive...", "Abriendo el archivo anidado..."),
@@ -343,6 +346,9 @@ static ES: &[(&str, &str)] = &[
 ];
 
 static TR: &[(&str, &str)] = &[
+    ("Replace existing files?", "Mevcut dosyalar değiştirilsin mi?"),
+    ("{} files already exist, for example {}", "{} dosya zaten var, örneğin {}"),
+    ("Replace", "Değiştir"),
     ("Expand all", "Tümünü genişlet"),
     ("Collapse all", "Tümünü daralt"),
     ("Opening nested archive...", "İç arşiv açılıyor..."),
@@ -482,6 +488,9 @@ static TR: &[(&str, &str)] = &[
 ];
 
 static DE: &[(&str, &str)] = &[
+    ("Replace existing files?", "Vorhandene Dateien ersetzen?"),
+    ("{} files already exist, for example {}", "{} Dateien sind bereits vorhanden, zum Beispiel {}"),
+    ("Replace", "Ersetzen"),
     ("Expand all", "Alle ausklappen"),
     ("Collapse all", "Alle einklappen"),
     ("Opening nested archive...", "Verschachteltes Archiv wird geöffnet..."),
@@ -621,6 +630,9 @@ static DE: &[(&str, &str)] = &[
 ];
 
 static FR: &[(&str, &str)] = &[
+    ("Replace existing files?", "Remplacer les fichiers existants ?"),
+    ("{} files already exist, for example {}", "{} fichiers existent déjà, par exemple {}"),
+    ("Replace", "Remplacer"),
     ("Expand all", "Tout développer"),
     ("Collapse all", "Tout réduire"),
     ("Opening nested archive...", "Ouverture de l'archive imbriquée..."),
@@ -760,6 +772,9 @@ static FR: &[(&str, &str)] = &[
 ];
 
 static PT: &[(&str, &str)] = &[
+    ("Replace existing files?", "Substituir os arquivos existentes?"),
+    ("{} files already exist, for example {}", "{} arquivos já existem, por exemplo {}"),
+    ("Replace", "Substituir"),
     ("Expand all", "Expandir tudo"),
     ("Collapse all", "Recolher tudo"),
     ("Opening nested archive...", "Abrindo arquivo interno..."),
@@ -899,6 +914,9 @@ static PT: &[(&str, &str)] = &[
 ];
 
 static RU: &[(&str, &str)] = &[
+    ("Replace existing files?", "Заменить существующие файлы?"),
+    ("{} files already exist, for example {}", "Уже есть файлов: {}, например {}"),
+    ("Replace", "Заменить"),
     ("Expand all", "Развернуть всё"),
     ("Collapse all", "Свернуть всё"),
     ("Opening nested archive...", "Открывается вложенный архив..."),
@@ -1039,6 +1057,9 @@ static RU: &[(&str, &str)] = &[
 ];
 
 static ZH_HANT: &[(&str, &str)] = &[
+    ("Replace existing files?", "要取代現有檔案嗎？"),
+    ("{} files already exist, for example {}", "已有 {} 個檔案，例如 {}"),
+    ("Replace", "取代"),
     ("Expand all", "全部展開"),
     ("Collapse all", "全部收合"),
     ("Opening nested archive...", "正在開啟內層壓縮檔..."),
@@ -1178,6 +1199,9 @@ static ZH_HANT: &[(&str, &str)] = &[
 ];
 
 static ZH_HANS: &[(&str, &str)] = &[
+    ("Replace existing files?", "要替换现有文件吗？"),
+    ("{} files already exist, for example {}", "已有 {} 个文件，例如 {}"),
+    ("Replace", "替换"),
     ("Expand all", "全部展开"),
     ("Collapse all", "全部折叠"),
     ("Opening nested archive...", "正在打开内层压缩包..."),
@@ -1317,6 +1341,9 @@ static ZH_HANS: &[(&str, &str)] = &[
 ];
 
 static JA: &[(&str, &str)] = &[
+    ("Replace existing files?", "既存のファイルを置き換えますか？"),
+    ("{} files already exist, for example {}", "{} 個のファイルがすでにあります（例: {}）"),
+    ("Replace", "置き換える"),
     ("Expand all", "すべて展開"),
     ("Collapse all", "すべて折りたたむ"),
     ("Opening nested archive...", "書庫内の書庫を開いています..."),

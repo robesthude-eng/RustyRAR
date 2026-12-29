@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::detect::{archive_folder_stem, detect_format};
-use crate::formats::{rar_fmt, sevenz_fmt, tar_fmt, zip_fmt, zstd_fmt};
+use crate::formats::{matches_selection, rar_fmt, sevenz_fmt, tar_fmt, zip_fmt, zstd_fmt};
 use crate::model::{
     ArchiveFormat, ArchiveListing, CreateOptions, ExtractOptions, ExtractTarget, OperationSummary,
     PreviewContent, RepairSummary, TestSummary,
@@ -38,6 +38,21 @@ pub fn resolve_extract_destination(archive_path: &Path, target: &ExtractTarget) 
         ExtractTarget::ToFolder => parent.join(archive_folder_stem(archive_path)),
         ExtractTarget::Custom(path) => path.clone(),
     }
+}
+
+/// Files that an extraction with these options would replace. A user interface calls this
+/// before it starts, so it can ask first and nothing is left half extracted.
+pub fn existing_targets(opts: &ExtractOptions) -> Result<Vec<PathBuf>, RustyRarError> {
+    let dest = resolve_extract_destination(&opts.archive_path, &opts.target);
+    let pw = opts.password.as_deref().filter(|s| !s.is_empty());
+    let listing = list_archive(&opts.archive_path, pw)?;
+    Ok(listing
+        .entries
+        .iter()
+        .filter(|e| !e.is_dir && matches_selection(&e.path, &opts.selected_entries))
+        .map(|e| dest.join(&e.path))
+        .filter(|target| target.symlink_metadata().is_ok())
+        .collect())
 }
 
 /// Each format wraps the reader and writer errors in its own way, so a cancelled operation is
@@ -243,6 +258,13 @@ pub fn create_archive(
         let summary = write(staged)?;
         cancel.check()?;
         let primary = summary.output_path.clone();
+        // The RAR writer is a young library. An archive it cannot read back must never
+        // replace a file or count as success.
+        if opts.format == ArchiveFormat::Rar {
+            rar_fmt::test_rar(&primary, pw, &ProgressTracker::noop("verify"), cancel).map_err(|e| {
+                RustyRarError::Rar(format!("the new archive failed verification: {e}"))
+            })?;
+        }
         Ok((summary, primary))
     })
     .map(|(mut summary, path)| {

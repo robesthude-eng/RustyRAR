@@ -10,7 +10,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::os::raw::{c_char, c_int};
 use std::path::Path;
-use rar_rs::{ArchiveVersion, ArchiveWriter, CompressionLevel as RarLevel, EntryWriteOptions, RecoveryOptions, SolidMode, WriterOptions};
+use rar_rs::{ArchiveVersion, ArchiveWriter, CompressionLevel as RarLevel, DictionarySize, EntryWriteOptions, RecoveryOptions, SolidMode, WriterOptions};
 use unrar_sys as sys;
 
 use crate::formats::{build_listing, collect_input_items, make_entry, matches_selection};
@@ -337,27 +337,20 @@ fn walk_rar_archive(
     Ok(())
 }
 
-/// Entry name from the header. Windows keeps the wide field, other systems the narrow one.
+/// Entry name from the header. The wide field is used on every system: without a UTF-8
+/// locale the narrow one loses everything after the first non-ASCII character.
 fn header_name(header: &sys::HeaderDataEx) -> String {
+    let units = header.filename_w.iter().copied().take_while(|c| *c != 0);
     #[cfg(windows)]
     {
-        let raw: Vec<u16> = header
-            .filename_w
-            .iter()
-            .take_while(|c| **c != 0)
-            .copied()
-            .collect();
-        String::from_utf16_lossy(&raw)
+        String::from_utf16_lossy(&units.collect::<Vec<u16>>())
     }
     #[cfg(not(windows))]
     {
-        let bytes: Vec<u8> = header
-            .filename
-            .iter()
-            .take_while(|c| **c != 0)
-            .map(|c| *c as u8)
-            .collect();
-        String::from_utf8_lossy(&bytes).into_owned()
+        // wchar_t holds one code point here.
+        units
+            .map(|c| char::from_u32(c as u32).unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
     }
 }
 
@@ -396,7 +389,8 @@ pub fn extract_rar(
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let (staged, file) = extraction.stage(&target)?;
+        let (mut staged, file) = extraction.stage(&target)?;
+        staged.set_metadata(crate::meta::dos_time(meta.file_time), None);
         let mut sink = StreamSink {
             budget: Some(&extraction.budget),
             volume_dir: &volume_dir,
@@ -574,8 +568,13 @@ pub fn create_rar(
     // The library reports cumulative bytes from its worker threads. A scoped poller turns
     // them into deltas for the tracker, so the callback itself stays cheap and 'static.
     let done_bytes = Arc::new(AtomicU64::new(0));
+    // rar-rs writes damaged data for files of a few megabytes with a dictionary of 4 MiB
+    // or more (seen in 0.24 and 0.25). 1 MiB is correct and costs about 2% in size.
+    let dictionary = DictionarySize::parse("1m")
+        .ok_or_else(|| RustyRarError::Rar("invalid dictionary size".to_owned()))?;
     let mut options = WriterOptions::new()
         .compression(ArchiveVersion::V50)
+        .dictionary_size(dictionary)
         .solid_mode(if rar.solid {
             SolidMode::Continuous
         } else {

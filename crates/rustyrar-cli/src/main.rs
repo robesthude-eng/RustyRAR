@@ -4,7 +4,7 @@ use rustyrar_core::{
     ProgressTracker, RarOptions, RustyRarError, create_archive, detect_by_extension,
     extract_archive, list_archive, preview_entry, repair_rar, test_archive,
 };
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -108,6 +108,9 @@ enum Commands {
         /// RAR only: split into volumes of this size, e.g. 700M, 4G, or plain bytes
         #[arg(long, value_parser = parse_size)]
         volume_size: Option<u64>,
+        /// Replace the archive if it already exists
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Repair a damaged RAR archive using its recovery record
     Repair {
@@ -281,11 +284,18 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
             encrypt_headers,
             recovery,
             volume_size,
+            overwrite,
         } => {
             let resolved_fmt = match format {
                 Some(f) => f.into(),
                 None => detect_by_extension(&output)?,
             };
+            if output.exists() && !overwrite {
+                return Err(Box::new(RustyRarError::InvalidInput(format!(
+                    "{} already exists; pass --overwrite to replace it",
+                    output.display()
+                ))));
+            }
             let rar_only_flags = rar_level.is_some()
                 || solid
                 || encrypt_headers
@@ -431,7 +441,12 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
 }
 
 fn make_cli_tracker(op: &str) -> ProgressTracker {
-    ProgressTracker::new(op, 0, 0, |ev| {
+    // A redirected log would fill with carriage returns, so progress is for terminals only.
+    let terminal = io::stderr().is_terminal();
+    ProgressTracker::new(op, 0, 0, move |ev| {
+        if !terminal {
+            return;
+        }
         eprint!(
             "\r[{:.1}%] {}/{} files · {:.2} MB/s · {}",
             ev.percent, ev.files_done, ev.files_total, ev.speed_mb_s, ev.current_file
