@@ -185,11 +185,18 @@ jobs:
           sparse-checkout: CHANGELOG.md
           sparse-checkout-cone-mode: false
 
-      - name: Download build artifacts
+      # Only the two installers. The verify job uploads its own artifacts to the same run.
+      - name: Download the Windows installer
         uses: actions/download-artifact@v8
         with:
+          name: windows-installer
           path: dist
-          merge-multiple: true
+
+      - name: Download the macOS image
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-dmg
+          path: dist
 
       - name: Write SHA-256 list
         run: |
