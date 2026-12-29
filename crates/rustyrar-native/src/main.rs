@@ -15,7 +15,7 @@ use eframe::egui::{
     Rounding, ScrollArea, Stroke, Vec2,
 };
 use rustyrar_core::{
-    check_delete_is_safe, create_archive, delete_sources, extract_archive, list_archive, test_archive, ArchiveEntry, ArchiveFormat,
+    check_delete_is_safe, create_archive, delete_sources, existing_targets, extract_archive, list_archive, test_archive, ArchiveEntry, ArchiveFormat,
     ArchiveListing, CancelToken, CompressionLevel, CreateOptions, ExtractOptions, ExtractTarget, RarOptions,
     OperationSummary, ProgressTracker, RustyRarError, TestSummary,
 };
@@ -322,6 +322,8 @@ fn merge_split_paths(raw: Vec<PathBuf>) -> Vec<PathBuf> {
 
 enum OpResult {
     Extract(Result<OperationSummary, String>),
+    /// Extraction was not started: it would replace files. Count and first name.
+    Conflict(usize, String),
     Create(Result<OperationSummary, String>),
     Test(Result<TestSummary, String>),
     #[cfg(windows)]
@@ -356,6 +358,12 @@ enum PasswordRetry {
         overwrite: bool,
     },
     Test(PathBuf),
+}
+
+struct ReplacePrompt {
+    retry: PasswordRetry,
+    count: usize,
+    first: String,
 }
 
 struct PasswordPrompt {
@@ -409,6 +417,7 @@ struct RustyRarApp {
     archive_password: String,
     last_op: Option<PasswordRetry>,
     password_prompt: Option<PasswordPrompt>,
+    replace_prompt: Option<ReplacePrompt>,
     filter: String,
     /// Full archive paths of the rows the user selected.
     selected: std::collections::BTreeSet<String>,
@@ -510,6 +519,7 @@ impl RustyRarApp {
             archive_password: String::new(),
             last_op: None,
             password_prompt: None,
+            replace_prompt: None,
             filter: String::new(),
             selected: std::collections::BTreeSet::new(),
             select_anchor: None,
@@ -561,7 +571,7 @@ impl RustyRarApp {
         match mode {
             LaunchMode::Normal(Some(p)) => app.open_archive(p),
             LaunchMode::QuickExtract { archive, target } => {
-                app.start_extract(archive, target, Vec::new(), true);
+                app.start_extract(archive, target, Vec::new(), false);
             }
             LaunchMode::QuickCreate {
                 output,
@@ -571,6 +581,7 @@ impl RustyRarApp {
                 // The output extension decides the format, so "file.7z" makes a 7z archive.
                 let format = rustyrar_core::detect_by_extension(&output)
                     .unwrap_or(ArchiveFormat::Zip);
+                let output = unused_path(output);
                 app.start_create_direct(
                     inputs,
                     output,
@@ -752,6 +763,44 @@ impl RustyRarApp {
         }
     }
 
+    /// Returns `Some(true)` to replace the files and `Some(false)` to leave them.
+    fn replace_form(ui: &mut egui::Ui, lang: Language, prompt: &ReplacePrompt) -> Option<bool> {
+        ui.label(i18n::trf(
+            lang,
+            "{} files already exist, for example {}",
+            &[&prompt.count.to_string(), &prompt.first],
+        ));
+        ui.add_space(8.0);
+        let mut answer = ui
+            .input(|i| i.key_pressed(egui::Key::Escape))
+            .then_some(false);
+        ui.horizontal(|ui| {
+            if ui.button(i18n::tr(lang, "Replace")).clicked() {
+                answer = Some(true);
+            }
+            if ui.button(i18n::tr(lang, "Cancel")).clicked() {
+                answer = Some(false);
+            }
+        });
+        answer
+    }
+
+    fn answer_replace(&mut self, replace: bool) {
+        let Some(prompt) = self.replace_prompt.take() else {
+            return;
+        };
+        if replace
+            && let PasswordRetry::Extract {
+                archive,
+                target,
+                entries,
+                ..
+            } = prompt.retry
+        {
+            self.start_extract(archive, target, entries, true);
+        }
+    }
+
     /// Returns `Some(true)` when the password is accepted and `Some(false)` when cancelled.
     fn password_form(ui: &mut egui::Ui, lang: Language, prompt: &mut PasswordPrompt) -> Option<bool> {
         let (PasswordRetry::Open(path)
@@ -929,6 +978,21 @@ impl RustyRarApp {
                 selected_entries,
                 overwrite,
             };
+            if !opts.overwrite {
+                // An error here (such as a missing password) is reported by the
+                // extraction below, which fails the same way.
+                if let Ok(found) = existing_targets(&opts)
+                    && let Some(first) = found.first()
+                {
+                    let mut s = shared.lock().unwrap();
+                    s.busy = false;
+                    s.done = true;
+                    s.had_error = false;
+                    s.status = i18n::tr(lang, "Replace existing files?").to_owned();
+                    s.result = Some(OpResult::Conflict(found.len(), first.display().to_string()));
+                    return;
+                }
+            }
             let res = extract_archive(&opts, 0, &tracker, &cancel).map_err(|e| e.to_string());
             let mut s = shared.lock().unwrap();
             s.busy = false;
@@ -1219,6 +1283,15 @@ impl RustyRarApp {
                     self.toast = Some(msg);
                     self.last_error = None;
                 }
+                OpResult::Conflict(count, first) => {
+                    if let Some(retry) = self.last_op.take() {
+                        self.replace_prompt = Some(ReplacePrompt {
+                            retry,
+                            count,
+                            first,
+                        });
+                    }
+                }
                 OpResult::Extract(Ok(sum)) => {
                     self.toast = Some(i18n::trf(
                         self.language,
@@ -1278,6 +1351,26 @@ impl RustyRarApp {
     const QUICK_AUTO_CLOSE_SECS: u64 = 3;
 
     fn draw_quick_mode(&mut self, ctx: &egui::Context) {
+        if let Some(prompt) = &self.replace_prompt {
+            let lang = self.language;
+            let answer = egui::CentralPanel::default()
+                .show(ctx, |ui| {
+                    ui.add_space(14.0);
+                    ui.heading(i18n::tr(lang, "Replace existing files?"));
+                    ui.add_space(8.0);
+                    Self::replace_form(ui, lang, prompt)
+                })
+                .inner;
+            match answer {
+                Some(true) => {
+                    self.answer_replace(true);
+                    ctx.request_repaint();
+                }
+                Some(false) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                None => {}
+            }
+            return;
+        }
         if let Some(prompt) = &mut self.password_prompt {
             let lang = self.language;
             let answer = egui::CentralPanel::default()
@@ -1537,6 +1630,19 @@ impl RustyRarApp {
     }
 
     fn draw_main_ui(&mut self, ctx: &egui::Context) {
+        if let Some(prompt) = &self.replace_prompt {
+            let lang = self.language;
+            let answer = egui::Window::new(i18n::tr(lang, "Replace existing files?"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| Self::replace_form(ui, lang, prompt))
+                .and_then(|w| w.inner)
+                .flatten();
+            if let Some(replace) = answer {
+                self.answer_replace(replace);
+            }
+        }
         let busy = self.shared.lock().unwrap().busy;
         let has_listing = self.listing.is_some();
         let dark = self.theme == ThemeMode::Dark;
@@ -1576,27 +1682,27 @@ impl RustyRarApp {
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Extract Here"))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
-                                self.start_extract(l.archive_path, ExtractTarget::Here, self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, ExtractTarget::Here, self.selection_for_extract(), false);
                             }
                         }
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Extract to Folder"))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
-                                self.start_extract(l.archive_path, ExtractTarget::ToFolder, self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, ExtractTarget::ToFolder, self.selection_for_extract(), false);
                             }
                         }
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Smart Extract (BandiZip-style)"))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 let tgt = Self::smart_extract_target(&l);
-                                self.start_extract(l.archive_path, tgt, self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, tgt, self.selection_for_extract(), false);
                             }
                         }
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Extract To..."))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Select Extract Folder") {
-                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract(), true);
+                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract(), false);
                                 }
                             }
                         }
@@ -1658,7 +1764,7 @@ impl RustyRarApp {
                     if Self::toolbar_btn(ui, i18n::tr(self.language, "Extract To"), self.icon_extract.as_ref(), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
                             if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Select Extract Folder") {
-                                self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract(), false);
                             }
                         }
                     }
@@ -1679,7 +1785,7 @@ impl RustyRarApp {
                                 "Smart Extract → {}",
                                 &[mode_lbl],
                             ));
-                            self.start_extract(l.archive_path, tgt, self.selection_for_extract(), true);
+                            self.start_extract(l.archive_path, tgt, self.selection_for_extract(), false);
                         }
                     }
                     if Self::toolbar_btn(ui, i18n::tr(self.language, "Test"), self.icon_test.as_ref(), has_listing && !busy) {
@@ -2196,7 +2302,7 @@ impl RustyRarApp {
                 if menu_extract_here {
                     if let Some(l) = self.listing.clone() {
                         let sel = self.selection_for_extract();
-                        self.start_extract(l.archive_path, ExtractTarget::Here, sel, true);
+                        self.start_extract(l.archive_path, ExtractTarget::Here, sel, false);
                     }
                 }
                 if menu_extract_to {
@@ -2205,7 +2311,7 @@ impl RustyRarApp {
                         if let Some(dir) =
                             dialogs::pick_folder_dialog(self.language, "Select Extract Folder")
                         {
-                            self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel, true);
+                            self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel, false);
                         }
                     }
                 }
@@ -2231,7 +2337,7 @@ impl RustyRarApp {
                             if let Some(l) = self.listing.clone() {
                                 if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Extract dropped files to") {
                                     let sel = self.selection_for_extract();
-                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel, true);
+                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel, false);
                                     self.toast = Some(i18n::tr(self.language, "Extracting dropped files...").to_owned());
                                 }
                             }
@@ -2672,6 +2778,29 @@ fn paint_file(p: &egui::Painter, c: egui::Pos2, color: Color32, archive: bool) {
             p.rect_filled(egui::Rect::from_center_size(dot, Vec2::splat(2.0)), Rounding::ZERO, color);
         }
     }
+}
+
+/// `path` if nothing is there, otherwise "name (2).ext", "name (3).ext" and so on.
+fn unused_path(path: PathBuf) -> PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let lower = name.to_ascii_lowercase();
+    let split = [".tar.gz", ".tar.zst"]
+        .iter()
+        .find(|ext| lower.ends_with(*ext))
+        .map(|ext| name.len() - ext.len())
+        .or_else(|| name.rfind('.').filter(|&i| i > 0))
+        .unwrap_or(name.len());
+    let (stem, ext) = name.split_at(split);
+    (2..10_000)
+        .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
+        .find(|candidate| !candidate.exists())
+        .unwrap_or(path)
 }
 
 fn parent_dir(current_dir: &str) -> String {

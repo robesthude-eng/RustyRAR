@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 use tar::{Archive, Builder, EntryType};
 
 use crate::formats::{build_listing, collect_input_items, format_unix_timestamp, make_entry, matches_selection};
@@ -203,7 +204,9 @@ pub fn extract_tar(
             tracker.set_current_file(&out_name);
             let mut decoder = GzipStream::new(BufReader::new(File::open(archive_path)?));
             let extraction = Extraction::new(archive_path, overwrite);
-            let (staged, file) = extraction.stage(&target)?;
+            let (mut staged, file) = extraction.stage(&target)?;
+            let modified = fs::metadata(archive_path).and_then(|m| m.modified()).ok();
+            staged.set_metadata(modified, None);
             let mut out = TrackedWriter::new(
                 Limited {
                     inner: BufWriter::new(file),
@@ -313,7 +316,13 @@ fn extract_tar_stream<R: Read>(
             return Err(RustyRarError::AlreadyExists(target.display().to_string()));
         }
 
-        let (staged, file) = extraction.stage(&target)?;
+        let (mut staged, file) = extraction.stage(&target)?;
+        let modified = entry
+            .header()
+            .mtime()
+            .ok()
+            .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
+        staged.set_metadata(modified, entry.header().mode().ok());
         let mut writer = TrackedWriter::new(
             Limited {
                 inner: BufWriter::new(file),

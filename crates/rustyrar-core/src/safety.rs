@@ -5,6 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use crate::RustyRarError;
 
@@ -100,6 +101,16 @@ impl<W: Write> Write for Limited<'_, W> {
 pub(crate) struct Staged {
     temp: tempfile::TempPath,
     target: PathBuf,
+    modified: Option<SystemTime>,
+    mode: Option<u32>,
+}
+
+impl Staged {
+    /// Modification time and Unix mode recorded in the archive, applied on `commit`.
+    pub(crate) fn set_metadata(&mut self, modified: Option<SystemTime>, mode: Option<u32>) {
+        self.modified = modified;
+        self.mode = mode;
+    }
 }
 
 /// Settings shared by all files of one extraction.
@@ -150,6 +161,8 @@ impl Extraction {
             Staged {
                 temp,
                 target: target.to_path_buf(),
+                modified: None,
+                mode: None,
             },
             file,
         ))
@@ -157,9 +170,34 @@ impl Extraction {
 
     /// Moves a fully written and verified file into place. Close its handle first.
     pub(crate) fn commit(&self, staged: Staged) -> Result<(), RustyRarError> {
-        let Staged { temp, target } = staged;
+        let Staged {
+            temp,
+            target,
+            modified,
+            mode,
+        } = staged;
         if let Some(mark) = &self.mark {
             write_zone_mark(&temp, mark);
+        }
+        // Only the executable bits are taken from the archive, never setuid or world-write.
+        #[cfg(unix)]
+        if let Some(mode) = mode
+            && mode & 0o111 != 0
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&temp)?.permissions();
+            let current = perms.mode();
+            perms.set_mode(current | ((current & 0o444) >> 2));
+            fs::set_permissions(&temp, perms)?;
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        // After the zone mark, because writing it changes the time. A file system that
+        // cannot store the time does not fail the extraction.
+        if let Some(time) = modified
+            && let Ok(file) = OpenOptions::new().write(true).open(&temp)
+        {
+            let _ = file.set_modified(time);
         }
         if self.overwrite {
             // Keep the permissions of the file that is replaced.

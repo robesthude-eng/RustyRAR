@@ -1,3 +1,4 @@
+use sevenz_rust::lzma::LZMA2Options;
 use sevenz_rust::{
     AesEncoderOptions, Password, SevenZArchiveEntry, SevenZMethod, SevenZMethodConfiguration,
     SevenZReader, SevenZWriter,
@@ -5,6 +6,7 @@ use sevenz_rust::{
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 use crate::formats::{build_listing, collect_input_items, make_entry, matches_selection};
 use crate::model::{
@@ -76,8 +78,7 @@ pub fn create_7z(
     let base_method = match level {
         CompressionLevel::Store => SevenZMethodConfiguration::new(SevenZMethod::COPY),
         _ => {
-            let _preset = level.sevenz_level();
-            SevenZMethodConfiguration::new(SevenZMethod::LZMA2)
+            SevenZMethodConfiguration::from(LZMA2Options::with_preset(level.sevenz_level()))
         }
     };
 
@@ -176,9 +177,12 @@ pub fn extract_7z(
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
-            let (staged, file) = extraction
+            let (mut staged, file) = extraction
                 .stage(&target)
                 .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+            if entry.has_last_modified_date {
+                staged.set_metadata(Some(SystemTime::from(entry.last_modified_date)), None);
+            }
             let mut writer = TrackedWriter::new(
                 Limited {
                     inner: BufWriter::new(file),

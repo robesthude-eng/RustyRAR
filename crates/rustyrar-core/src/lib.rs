@@ -1,4 +1,5 @@
 mod cleanup;
+mod meta;
 pub mod detect;
 pub mod formats;
 pub mod model;
@@ -17,7 +18,7 @@ pub use model::{
     ExtractTarget, OperationSummary, PreviewContent, RarOptions, RepairSummary, TestSummary,
 };
 pub use ops::{
-    create_archive, extract_archive, list_archive, preview_entry, repair_rar,
+    create_archive, existing_targets, extract_archive, list_archive, preview_entry, repair_rar,
     resolve_extract_destination, test_archive,
 };
 pub use progress::{CancelToken, ProgressEvent, ProgressTracker};
