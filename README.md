@@ -174,7 +174,7 @@ RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It conne
 
 ## Acknowledgements
 
-UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, egui, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
+UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, egui, `zip`, `flate2`, `tar`, `sevenz-rust2`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
 
 ## Author & License
 
