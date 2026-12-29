@@ -10,8 +10,6 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const REPO_API_LATEST: &str = "https://api.github.com/repos/robesthude-eng/RustyRAR/releases/latest";
 const ALLOWED_DOWNLOAD_PREFIX: &str = "https://github.com/robesthude-eng/RustyRAR/";
-/// Asset that holds the SHA-256 of every file in the release.
-const CHECKSUMS_ASSET: &str = "sha256sums.txt";
 
 /// Finds the SHA-256 line of one file in a `sha256sum` list. The line looks like
 /// `hash  RustyRAR-v1.0.0-windows-x64-setup.exe`.
@@ -95,13 +93,12 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
                 let lower = name.to_lowercase();
                 if lower.contains("sha256") {
                     checksums_url = a["browser_download_url"].as_str().map(str::to_owned);
-                } else if lower.ends_with(".exe") && lower.contains("windows") {
-                    if let Some(url) = a["browser_download_url"].as_str() {
+                } else if lower.ends_with(".exe") && lower.contains("windows")
+                    && let Some(url) = a["browser_download_url"].as_str() {
                         installer_url = Some(url.to_owned());
                         installer_name = Some(name.to_owned());
                         installer_size = a["size"].as_u64();
                     }
-                }
             }
         }
     }
@@ -135,11 +132,9 @@ fn fetch_latest_json() -> Result<String, String> {
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-    {
-        if out.status.success() && !out.stdout.is_empty() {
+        && out.status.success() && !out.stdout.is_empty() {
             return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
         }
-    }
 
     // Fallback: PowerShell writing to a temp file (more reliable than stdout)
     let tmp = std::env::temp_dir().join("rustyrar_update.json");
@@ -254,11 +249,10 @@ pub fn download_and_launch_installer(
     if !installer_url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
         return Err("refusing to download update from untrusted URL".to_owned());
     }
-    if let Some(url) = checksums_url {
-        if !url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
+    if let Some(url) = checksums_url
+        && !url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
             return Err("refusing to read checksums from an untrusted URL".to_owned());
         }
-    }
     let safe_name = PathBuf::from(installer_name)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
