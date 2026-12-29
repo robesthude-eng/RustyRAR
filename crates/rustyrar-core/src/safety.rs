@@ -4,7 +4,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use crate::RustyRarError;
 
@@ -102,21 +104,46 @@ pub(crate) struct Staged {
     target: PathBuf,
 }
 
+/// What to do when an extracted file already exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConflictPolicy {
+    /// Stop with [`RustyRarError::AlreadyExists`].
+    #[default]
+    Fail,
+    /// Replace the existing file.
+    Overwrite,
+    /// Keep the existing file and do not write the new one.
+    Skip,
+    /// Keep both: the new file gets a numbered name such as `report (2).txt`.
+    Rename,
+}
+
+/// File attributes stored in an archive, restored after extraction.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct EntryMeta {
+    pub(crate) modified: Option<SystemTime>,
+    /// Unix permission bits. Ignored on other systems.
+    pub(crate) mode: Option<u32>,
+}
+
 /// Settings shared by all files of one extraction.
 pub(crate) struct Extraction {
     source: PathBuf,
     mark: Option<Vec<u8>>,
-    overwrite: bool,
+    policy: ConflictPolicy,
+    /// Folder times are applied last, because writing a file changes its folder's time.
+    dirs: Mutex<Vec<(PathBuf, SystemTime)>>,
     pub(crate) budget: Budget,
 }
 
 impl Extraction {
-    pub(crate) fn new(archive: &Path, overwrite: bool) -> Self {
+    pub(crate) fn new(archive: &Path, policy: ConflictPolicy) -> Self {
         let size = fs::metadata(archive).map(|m| m.len()).unwrap_or(0);
         Self {
             source: archive.to_path_buf(),
             mark: read_zone_mark(archive),
-            overwrite,
+            policy,
+            dirs: Mutex::new(Vec::new()),
             budget: Budget::new(
                 size.saturating_mul(MAX_RATIO).max(MIN_UNPACK_BUDGET),
                 MAX_ENTRIES,
@@ -124,12 +151,35 @@ impl Extraction {
         }
     }
 
-    pub(crate) fn overwrites(&self) -> bool {
-        self.overwrite
+    pub(crate) fn policy(&self) -> ConflictPolicy {
+        self.policy
+    }
+
+    /// Creates a folder entry and remembers its time for [`Extraction::finish`].
+    pub(crate) fn directory(&self, target: &Path, meta: EntryMeta) -> Result<(), RustyRarError> {
+        fs::create_dir_all(target)?;
+        if let Some(modified) = meta.modified {
+            self.dirs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((target.to_path_buf(), modified));
+        }
+        Ok(())
+    }
+
+    /// Applies folder times. Call after the last file was written.
+    pub(crate) fn finish(&self) {
+        let mut dirs = std::mem::take(&mut *self.dirs.lock().unwrap_or_else(|e| e.into_inner()));
+        // Deepest first.
+        dirs.sort_by_key(|(path, _)| std::cmp::Reverse(path.components().count()));
+        for (path, modified) in dirs {
+            set_modified(&path, modified);
+        }
     }
 
     /// Opens a temporary file for `target`. The destination is not touched.
-    pub(crate) fn stage(&self, target: &Path) -> Result<(Staged, File), RustyRarError> {
+    /// `None` means the file exists and the policy says to keep it.
+    pub(crate) fn stage(&self, target: &Path) -> Result<Option<(Staged, File)>, RustyRarError> {
         self.budget.add_entry()?;
         if same_file(target, &self.source) {
             return Err(RustyRarError::InvalidInput(format!(
@@ -137,8 +187,14 @@ impl Extraction {
                 target.display()
             )));
         }
-        if !self.overwrite && target.exists() {
-            return Err(RustyRarError::AlreadyExists(target.display().to_string()));
+        if target.exists() {
+            match self.policy {
+                ConflictPolicy::Fail => {
+                    return Err(RustyRarError::AlreadyExists(target.display().to_string()));
+                }
+                ConflictPolicy::Skip => return Ok(None),
+                ConflictPolicy::Overwrite | ConflictPolicy::Rename => {}
+            }
         }
         let (file, temp) = tempfile::Builder::new()
             .prefix(TEMP_PREFIX)
@@ -146,41 +202,106 @@ impl Extraction {
                 OpenOptions::new().write(true).create_new(true).open(p)
             })?
             .into_parts();
-        Ok((
+        Ok(Some((
             Staged {
                 temp,
                 target: target.to_path_buf(),
             },
             file,
-        ))
+        )))
     }
 
     /// Moves a fully written and verified file into place. Close its handle first.
-    pub(crate) fn commit(&self, staged: Staged) -> Result<(), RustyRarError> {
+    pub(crate) fn commit(&self, staged: Staged, meta: EntryMeta) -> Result<(), RustyRarError> {
         let Staged { temp, target } = staged;
         if let Some(mark) = &self.mark {
             write_zone_mark(&temp, mark);
         }
-        if self.overwrite {
-            // Keep the permissions of the file that is replaced.
-            #[cfg(unix)]
-            if let Ok(meta) = fs::metadata(&target)
-                && meta.is_file()
-            {
-                fs::set_permissions(&temp, meta.permissions())?;
+        if let Some(modified) = meta.modified {
+            set_modified(&temp, modified);
+        }
+        // Keep the permissions of a file that is replaced; a new file gets the stored ones.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let replaced = (self.policy == ConflictPolicy::Overwrite)
+                .then(|| fs::metadata(&target).ok())
+                .flatten()
+                .filter(|m| m.is_file());
+            if let Some(old) = replaced {
+                fs::set_permissions(&temp, old.permissions())?;
+            } else if let Some(mode) = meta.mode.filter(|m| m & 0o777 != 0) {
+                // Never restore setuid/setgid, and never make a file writable by others.
+                fs::set_permissions(&temp, fs::Permissions::from_mode((mode & 0o755) | 0o400))?;
+            } else {
+                fs::set_permissions(&temp, fs::Permissions::from_mode(0o644))?;
             }
-            temp.persist(&target).map_err(|e| e.error)?;
-        } else {
-            temp.persist_noclobber(&target).map_err(|e| {
-                if e.error.kind() == io::ErrorKind::AlreadyExists {
-                    RustyRarError::AlreadyExists(target.display().to_string())
-                } else {
-                    RustyRarError::Io(e.error)
+        }
+        match self.policy {
+            ConflictPolicy::Overwrite => {
+                temp.persist(&target).map_err(|e| e.error)?;
+            }
+            ConflictPolicy::Rename => persist_numbered(temp, &target)?,
+            ConflictPolicy::Fail | ConflictPolicy::Skip => {
+                if let Err(e) = temp.persist_noclobber(&target) {
+                    if e.error.kind() != io::ErrorKind::AlreadyExists {
+                        return Err(RustyRarError::Io(e.error));
+                    }
+                    if self.policy == ConflictPolicy::Fail {
+                        return Err(RustyRarError::AlreadyExists(target.display().to_string()));
+                    }
                 }
-            })?;
+            }
         }
         Ok(())
     }
+}
+
+/// Moves `temp` to `target`, or to the first free `name (N).ext` beside it.
+fn persist_numbered(mut temp: tempfile::TempPath, target: &Path) -> Result<(), RustyRarError> {
+    let stem = target.file_stem().unwrap_or_default().to_owned();
+    for n in 1..10_000u32 {
+        let candidate = if n == 1 {
+            target.to_path_buf()
+        } else {
+            let mut name = stem.clone();
+            name.push(format!(" ({n})"));
+            if let Some(ext) = target.extension() {
+                name.push(".");
+                name.push(ext);
+            }
+            target.with_file_name(name)
+        };
+        match temp.persist_noclobber(&candidate) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => temp = e.path,
+            Err(e) => return Err(RustyRarError::Io(e.error)),
+        }
+    }
+    Err(RustyRarError::AlreadyExists(target.display().to_string()))
+}
+
+/// A file system that cannot store the time does not fail the extraction.
+fn set_modified(path: &Path, modified: SystemTime) {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.read(true);
+    // Windows: write only the attributes, and allow folders (FILE_FLAG_BACKUP_SEMANTICS).
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.access_mode(0x0100).custom_flags(0x0200_0000);
+    }
+    if let Ok(file) = options.open(path) {
+        let _ = file.set_times(fs::FileTimes::new().set_modified(modified));
+    }
+}
+
+/// MS-DOS date/time values (ZIP, RAR) are in local time.
+pub(crate) fn from_local_time(time: chrono::NaiveDateTime) -> Option<SystemTime> {
+    time.and_local_timezone(chrono::Local)
+        .earliest()
+        .map(SystemTime::from)
 }
 
 /// The `Zone.Identifier` stream Windows puts on downloaded files (Mark-of-the-Web).

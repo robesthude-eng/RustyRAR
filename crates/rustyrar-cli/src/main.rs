@@ -1,10 +1,11 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use rustyrar_core::{
-    ArchiveFormat, CancelToken, CompressionLevel, CreateOptions, ExtractOptions, ExtractTarget,
-    ProgressTracker, RarOptions, RustyRarError, create_archive, detect_by_extension,
-    extract_archive, list_archive, preview_entry, repair_rar, test_archive,
+    ArchiveFormat, CancelToken, CompressionLevel, ConflictPolicy, CreateOptions, ExtractOptions,
+    ExtractTarget, ProgressTracker, RarOptions, RustyRarError, UpdateOptions, create_archive,
+    detect_by_extension, extract_archive_with, list_archive, preview_entry, repair_rar,
+    test_archive, update_archive,
 };
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -135,10 +136,35 @@ enum Commands {
         entries: Vec<String>,
         #[arg(short, long)]
         password: Option<String>,
-        #[arg(long)]
+        /// Replace existing files
+        #[arg(long, conflicts_with_all = ["skip_existing", "rename"])]
         overwrite: bool,
+        /// Keep existing files and extract the rest
+        #[arg(long, conflicts_with = "rename")]
+        skip_existing: bool,
+        /// Keep both: write new files as "name (2).ext"
+        #[arg(long)]
+        rename: bool,
         #[arg(short = 'j', long, default_value_t = 0)]
         threads: usize,
+    },
+    /// Add files to an existing ZIP archive (same names are replaced)
+    Add {
+        archive: PathBuf,
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        #[arg(short, long, value_enum, default_value_t = CliLevel::Normal)]
+        level: CliLevel,
+        #[arg(short, long)]
+        password: Option<String>,
+        #[arg(short = 'j', long, default_value_t = 0)]
+        threads: usize,
+    },
+    /// Delete entries or folders from a ZIP archive
+    Delete {
+        archive: PathBuf,
+        #[arg(required = true)]
+        entries: Vec<String>,
     },
     /// Verify archive integrity and checksums
     Test {
@@ -202,6 +228,11 @@ fn exit_code_for(err: &(dyn std::error::Error + 'static)) -> u8 {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let cancel = CancelToken::new();
+    // Ctrl+C stops the operation cleanly: temporary files are removed and old files kept.
+    let on_signal = cancel.clone();
+    if let Err(err) = ctrlc::set_handler(move || on_signal.cancel()) {
+        eprintln!("warning: Ctrl+C will not clean up temporary files: {err}");
+    }
 
     match run(cli, &cancel) {
         Ok(()) => ExitCode::from(exit::OK),
@@ -237,7 +268,7 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
             password,
             json,
         } => {
-            let listing = list_archive(&archive, password.as_deref())?;
+            let listing = list_archive(&archive, password_or_env(password).as_deref())?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&listing)?);
             } else {
@@ -302,7 +333,7 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
                 output_path: output,
                 format: resolved_fmt,
                 level: level.into(),
-                password,
+                password: password_or_env(password),
                 threads,
                 rar: RarOptions {
                     level: rar_level,
@@ -329,7 +360,7 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
             output,
             password,
         } => {
-            let summary = repair_rar(&archive, &output, password.as_deref())?;
+            let summary = repair_rar(&archive, &output, password_or_env(password).as_deref())?;
             if summary.intact {
                 println!(
                     "{} is intact, nothing to repair; copied to {}",
@@ -356,8 +387,19 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
             entries,
             password,
             overwrite,
+            skip_existing,
+            rename,
             threads,
         } => {
+            let policy = if overwrite {
+                ConflictPolicy::Overwrite
+            } else if skip_existing {
+                ConflictPolicy::Skip
+            } else if rename {
+                ConflictPolicy::Rename
+            } else {
+                ConflictPolicy::Fail
+            };
             let target = if let Some(dir) = output {
                 ExtractTarget::Custom(dir)
             } else if here {
@@ -370,11 +412,11 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
             let opts = ExtractOptions {
                 archive_path: archive,
                 target,
-                password,
+                password: password_or_env(password),
                 selected_entries: entries,
                 overwrite,
             };
-            let summary = extract_archive(&opts, threads, &tracker, cancel)?;
+            let summary = extract_archive_with(&opts, policy, threads, &tracker, cancel)?;
             eprintln!();
             println!(
                 "Extracted to {} ({}) — {} files ({}) in {} ms ({:.2} MB/s)",
@@ -386,7 +428,44 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
                 summary.average_speed_mb_s
             );
         }
+        Commands::Add {
+            archive,
+            inputs,
+            level,
+            password,
+            threads,
+        } => {
+            let opts = UpdateOptions {
+                archive_path: archive,
+                add: inputs,
+                delete: Vec::new(),
+                level: level.into(),
+                password: password_or_env(password),
+                threads,
+            };
+            let summary = update_archive(&opts, &make_cli_tracker("add"), cancel)?;
+            eprintln!();
+            println!(
+                "Updated {} — added {} files ({})",
+                summary.output_path.display(),
+                summary.files_processed,
+                human_bytes(summary.bytes_processed)
+            );
+        }
+        Commands::Delete { archive, entries } => {
+            let opts = UpdateOptions {
+                archive_path: archive,
+                add: Vec::new(),
+                delete: entries,
+                level: CompressionLevel::Normal,
+                password: None,
+                threads: 0,
+            };
+            let summary = update_archive(&opts, &make_cli_tracker("delete"), cancel)?;
+            println!("Updated {}", summary.output_path.display());
+        }
         Commands::Test { archive, password } => {
+            let password = password_or_env(password);
             let tracker = make_cli_tracker("test");
             let summary = test_archive(&archive, password.as_deref(), &tracker, cancel)?;
             eprintln!();
@@ -405,7 +484,7 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
             password,
             json,
         } => {
-            let content = preview_entry(&archive, &entry, password.as_deref())?;
+            let content = preview_entry(&archive, &entry, password_or_env(password).as_deref())?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&content)?);
             } else {
@@ -430,10 +509,20 @@ fn run(cli: Cli, cancel: &CancelToken) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+/// `-p` is visible to other users in the process list, so the environment works too.
+fn password_or_env(flag: Option<String>) -> Option<String> {
+    flag.or_else(|| std::env::var("RUSTYRAR_PASSWORD").ok().filter(|p| !p.is_empty()))
+}
+
 fn make_cli_tracker(op: &str) -> ProgressTracker {
-    ProgressTracker::new(op, 0, 0, |ev| {
+    let terminal = io::stderr().is_terminal();
+    ProgressTracker::new(op, 0, 0, move |ev| {
+        // A progress line would only clutter logs and pipes.
+        if !terminal {
+            return;
+        }
         eprint!(
-            "\r[{:.1}%] {}/{} files · {:.2} MB/s · {}",
+            "\r\x1b[2K[{:.1}%] {}/{} files · {:.2} MB/s · {}",
             ev.percent, ev.files_done, ev.files_total, ev.speed_mb_s, ev.current_file
         );
         let _ = io::stderr().flush();

@@ -14,7 +14,7 @@ use eframe::egui::{
     self, Align, Color32, Frame, Layout, Margin, RichText,
     Rounding, ScrollArea, Stroke, Vec2,
 };
-use rustyrar_core::{
+use rustyrar_core::{ConflictPolicy, extract_archive_with, find_conflicts, 
     check_delete_is_safe, create_archive, delete_sources, extract_archive, list_archive, test_archive, ArchiveEntry, ArchiveFormat,
     ArchiveListing, CancelToken, CompressionLevel, CreateOptions, ExtractOptions, ExtractTarget, RarOptions,
     OperationSummary, ProgressTracker, RustyRarError, TestSummary,
@@ -328,7 +328,15 @@ enum OpResult {
     Update(Result<updater::UpdateInfo, String>),
 }
 
+/// The extraction thread waits for the user's answer. Dropping it cancels.
+struct ConflictQuestion {
+    count: usize,
+    first: String,
+    reply: std::sync::mpsc::Sender<ConflictPolicy>,
+}
+
 struct SharedState {
+    conflict: Option<ConflictQuestion>,
     busy: bool,
     status: String,
     current_file: String,
@@ -353,7 +361,6 @@ enum PasswordRetry {
         archive: PathBuf,
         target: ExtractTarget,
         entries: Vec<String>,
-        overwrite: bool,
     },
     Test(PathBuf),
 }
@@ -540,6 +547,7 @@ impl RustyRarApp {
             update_available_dot: false,
             cancel: CancelToken::new(),
             shared: Arc::new(Mutex::new(SharedState {
+                conflict: None,
                 busy: false,
                 status: String::new(),
                 current_file: String::new(),
@@ -561,7 +569,7 @@ impl RustyRarApp {
         match mode {
             LaunchMode::Normal(Some(p)) => app.open_archive(p),
             LaunchMode::QuickExtract { archive, target } => {
-                app.start_extract(archive, target, Vec::new(), true);
+                app.start_extract(archive, target, Vec::new());
             }
             LaunchMode::QuickCreate {
                 output,
@@ -746,8 +754,7 @@ impl RustyRarApp {
                 archive,
                 target,
                 entries,
-                overwrite,
-            } => self.start_extract(archive, target, entries, overwrite),
+            } => self.start_extract(archive, target, entries),
             PasswordRetry::Test(path) => self.start_test(path),
         }
     }
@@ -882,7 +889,6 @@ impl RustyRarApp {
         archive_path: PathBuf,
         mut target: ExtractTarget,
         selected_entries: Vec<String>,
-        overwrite: bool,
     ) {
         // A nested archive lives in a temporary folder that is deleted on exit, so
         // "here" must mean next to the outermost archive the user really opened.
@@ -895,7 +901,6 @@ impl RustyRarApp {
             archive: archive_path.clone(),
             target: target.clone(),
             entries: selected_entries.clone(),
-            overwrite,
         });
         self.cancel = CancelToken::new();
         self.quick_close_at = None;
@@ -927,9 +932,11 @@ impl RustyRarApp {
                 target,
                 password,
                 selected_entries,
-                overwrite,
+                overwrite: false,
             };
-            let res = extract_archive(&opts, 0, &tracker, &cancel).map_err(|e| e.to_string());
+            let res = ask_conflict_policy(&opts, &shared, &cancel)
+                .and_then(|policy| extract_archive_with(&opts, policy, 0, &tracker, &cancel))
+                .map_err(|e| e.to_string());
             let mut s = shared.lock().unwrap();
             s.busy = false;
             s.done = true;
@@ -1277,7 +1284,81 @@ impl RustyRarApp {
     /// Seconds a quick window stays open after a success before it closes.
     const QUICK_AUTO_CLOSE_SECS: u64 = 3;
 
+    /// Buttons of the "file already exists" question. `Some(None)` means cancel.
+    fn conflict_form(
+        ui: &mut egui::Ui,
+        lang: Language,
+        count: usize,
+        first: &str,
+    ) -> Option<Option<ConflictPolicy>> {
+        let mut answer = None;
+        ui.label(i18n::trf(lang, "Files already exist: {}", &[&count.to_string()]));
+        ui.label(RichText::new(first).weak());
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            for (label, choice) in [
+                ("Replace all", Some(ConflictPolicy::Overwrite)),
+                ("Skip existing", Some(ConflictPolicy::Skip)),
+                ("Keep both", Some(ConflictPolicy::Rename)),
+                ("Cancel", None),
+            ] {
+                if ui.button(i18n::tr(lang, label)).clicked() {
+                    answer = Some(choice);
+                }
+            }
+        });
+        answer
+    }
+
+    /// Shows the pending question, in the quick window or over the main one.
+    fn draw_conflict(&mut self, ctx: &egui::Context, quick: bool) -> bool {
+        let lang = self.language;
+        let Some((count, first)) = self
+            .shared
+            .lock()
+            .unwrap()
+            .conflict
+            .as_ref()
+            .map(|q| (q.count, q.first.clone()))
+        else {
+            return false;
+        };
+        let title = i18n::tr(lang, "File already exists");
+        let answer = if quick {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| {
+                    ui.heading(title);
+                    Self::conflict_form(ui, lang, count, &first)
+                })
+                .inner
+        } else {
+            egui::Window::new(title)
+                .order(egui::Order::Foreground)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| Self::conflict_form(ui, lang, count, &first))
+                .and_then(|r| r.inner)
+                .flatten()
+        };
+        if let Some(choice) = answer {
+            let question = self.shared.lock().unwrap().conflict.take();
+            match (question, choice) {
+                (Some(q), Some(policy)) => {
+                    let _ = q.reply.send(policy);
+                }
+                // Dropping the question wakes the worker, which reports the cancel.
+                _ => self.cancel.cancel(),
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        true
+    }
+
     fn draw_quick_mode(&mut self, ctx: &egui::Context) {
+        if self.draw_conflict(ctx, true) {
+            return;
+        }
         if let Some(prompt) = &mut self.password_prompt {
             let lang = self.language;
             let answer = egui::CentralPanel::default()
@@ -1576,27 +1657,27 @@ impl RustyRarApp {
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Extract Here"))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
-                                self.start_extract(l.archive_path, ExtractTarget::Here, self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, ExtractTarget::Here, self.selection_for_extract());
                             }
                         }
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Extract to Folder"))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
-                                self.start_extract(l.archive_path, ExtractTarget::ToFolder, self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, ExtractTarget::ToFolder, self.selection_for_extract());
                             }
                         }
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Smart Extract (BandiZip-style)"))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 let tgt = Self::smart_extract_target(&l);
-                                self.start_extract(l.archive_path, tgt, self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, tgt, self.selection_for_extract());
                             }
                         }
                         if ui.add_enabled(has_listing && !busy, egui::Button::new(i18n::tr(self.language, "Extract To..."))).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Select Extract Folder") {
-                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract(), true);
+                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract());
                                 }
                             }
                         }
@@ -1658,7 +1739,7 @@ impl RustyRarApp {
                     if Self::toolbar_btn(ui, i18n::tr(self.language, "Extract To"), self.icon_extract.as_ref(), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
                             if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Select Extract Folder") {
-                                self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract(), true);
+                                self.start_extract(l.archive_path, ExtractTarget::Custom(dir), self.selection_for_extract());
                             }
                         }
                     }
@@ -1679,7 +1760,7 @@ impl RustyRarApp {
                                 "Smart Extract → {}",
                                 &[mode_lbl],
                             ));
-                            self.start_extract(l.archive_path, tgt, self.selection_for_extract(), true);
+                            self.start_extract(l.archive_path, tgt, self.selection_for_extract());
                         }
                     }
                     if Self::toolbar_btn(ui, i18n::tr(self.language, "Test"), self.icon_test.as_ref(), has_listing && !busy) {
@@ -2196,7 +2277,7 @@ impl RustyRarApp {
                 if menu_extract_here {
                     if let Some(l) = self.listing.clone() {
                         let sel = self.selection_for_extract();
-                        self.start_extract(l.archive_path, ExtractTarget::Here, sel, true);
+                        self.start_extract(l.archive_path, ExtractTarget::Here, sel);
                     }
                 }
                 if menu_extract_to {
@@ -2205,7 +2286,7 @@ impl RustyRarApp {
                         if let Some(dir) =
                             dialogs::pick_folder_dialog(self.language, "Select Extract Folder")
                         {
-                            self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel, true);
+                            self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel);
                         }
                     }
                 }
@@ -2231,7 +2312,7 @@ impl RustyRarApp {
                             if let Some(l) = self.listing.clone() {
                                 if let Some(dir) = dialogs::pick_folder_dialog(self.language, "Extract dropped files to") {
                                     let sel = self.selection_for_extract();
-                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel, true);
+                                    self.start_extract(l.archive_path, ExtractTarget::Custom(dir), sel);
                                     self.toast = Some(i18n::tr(self.language, "Extracting dropped files...").to_owned());
                                 }
                             }
@@ -2275,6 +2356,8 @@ impl RustyRarApp {
                 });
             }
         });
+
+        self.draw_conflict(ctx, false);
 
         // Password prompt
         if let Some(prompt) = &mut self.password_prompt {
@@ -2621,6 +2704,30 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(RustyRarApp::new(cc, mode)))
         }),
     )
+}
+
+/// Runs on the extraction thread: asks only if something would be replaced.
+fn ask_conflict_policy(
+    opts: &ExtractOptions,
+    shared: &Mutex<SharedState>,
+    cancel: &CancelToken,
+) -> Result<ConflictPolicy, RustyRarError> {
+    // If the archive cannot be listed, extraction reports why; nothing gets replaced.
+    let Ok(conflicts) = find_conflicts(opts) else {
+        return Ok(ConflictPolicy::Fail);
+    };
+    let Some(first) = conflicts.first() else {
+        return Ok(ConflictPolicy::Fail);
+    };
+    let (reply, answer) = std::sync::mpsc::channel();
+    shared.lock().unwrap().conflict = Some(ConflictQuestion {
+        count: conflicts.len(),
+        first: first.display().to_string(),
+        reply,
+    });
+    let policy = answer.recv().map_err(|_| RustyRarError::Cancelled)?;
+    cancel.check()?;
+    Ok(policy)
 }
 
 fn outside_temp(

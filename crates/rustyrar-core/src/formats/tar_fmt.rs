@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 use tar::{Archive, Builder, EntryType};
 
 use crate::formats::{build_listing, collect_input_items, format_unix_timestamp, make_entry, matches_selection};
@@ -13,7 +14,7 @@ use crate::model::{
 };
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedReader, TrackedWriter};
-use crate::safety::{Extraction, GzipStream, Limited};
+use crate::safety::{ConflictPolicy, EntryMeta, Extraction, GzipStream, Limited};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
 use crate::RustyRarError;
 
@@ -188,7 +189,7 @@ pub fn extract_tar(
     dest_dir: &Path,
     format: ArchiveFormat,
     selected: &[String],
-    overwrite: bool,
+    policy: ConflictPolicy,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
@@ -202,8 +203,23 @@ pub fn extract_tar(
             tracker.set_totals(1, fs::metadata(archive_path)?.len());
             tracker.set_current_file(&out_name);
             let mut decoder = GzipStream::new(BufReader::new(File::open(archive_path)?));
-            let extraction = Extraction::new(archive_path, overwrite);
-            let (staged, file) = extraction.stage(&target)?;
+            let extraction = Extraction::new(archive_path, policy);
+            // Like gzip itself, give the file the time of the compressed file.
+            let meta = EntryMeta {
+                modified: fs::metadata(archive_path).and_then(|m| m.modified()).ok(),
+                mode: None,
+            };
+            let Some((staged, file)) = extraction.stage(&target)? else {
+                tracker.finish();
+                return Ok(OperationSummary {
+                    output_path: dest_dir.to_path_buf(),
+                    format,
+                    files_processed: 0,
+                    bytes_processed: 0,
+                    elapsed_ms: tracker.elapsed().as_millis() as u64,
+                    average_speed_mb_s: 0.0,
+                });
+            };
             let mut out = TrackedWriter::new(
                 Limited {
                     inner: BufWriter::new(file),
@@ -215,7 +231,7 @@ pub fn extract_tar(
             io::copy(&mut decoder, &mut out)?;
             out.flush()?;
             drop(out);
-            extraction.commit(staged)?;
+            extraction.commit(staged, meta)?;
             tracker.inc_files(1);
             tracker.finish();
             let snap = tracker.snapshot();
@@ -233,7 +249,7 @@ pub fn extract_tar(
             dest_dir,
             format,
             selected,
-            Extraction::new(archive_path, overwrite),
+            Extraction::new(archive_path, policy),
             tracker,
             cancel,
         ),
@@ -242,13 +258,13 @@ pub fn extract_tar(
             dest_dir,
             format,
             selected,
-            Extraction::new(archive_path, overwrite),
+            Extraction::new(archive_path, policy),
             tracker,
             cancel,
         ),
         ArchiveFormat::TarZst => {
             let dec = zstd::stream::read::Decoder::new(BufReader::new(File::open(archive_path)?))?;
-            let extraction = Extraction::new(archive_path, overwrite);
+            let extraction = Extraction::new(archive_path, policy);
             extract_tar_stream(dec, dest_dir, format, selected, extraction, tracker, cancel)
         }
         _ => Err(RustyRarError::UnsupportedFormat(
@@ -301,19 +317,31 @@ fn extract_tar_stream<R: Read>(
         let target = sanitize_extract_path(dest_dir, &raw_path)?;
         tracker.set_current_file(&norm);
 
+        let meta = EntryMeta {
+            modified: entry
+                .header()
+                .mtime()
+                .ok()
+                .map(|secs| UNIX_EPOCH + Duration::from_secs(secs)),
+            mode: entry.header().mode().ok(),
+        };
         if kind.is_dir() {
-            fs::create_dir_all(&target)?;
+            extraction.directory(&target, meta)?;
             continue;
         }
 
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        if !targets.insert(target.clone()) && !extraction.overwrites() {
+        if !targets.insert(target.clone()) && extraction.policy() == ConflictPolicy::Fail {
             return Err(RustyRarError::AlreadyExists(target.display().to_string()));
         }
 
-        let (staged, file) = extraction.stage(&target)?;
+        let Some((staged, file)) = extraction.stage(&target)? else {
+            tracker.inc_bytes(entry.size());
+            tracker.inc_files(1);
+            continue;
+        };
         let mut writer = TrackedWriter::new(
             Limited {
                 inner: BufWriter::new(file),
@@ -326,16 +354,17 @@ fn extract_tar_stream<R: Read>(
         writer.flush()?;
         drop(writer);
         ensure_complete(written, entry.size(), &norm)?;
-        pending.push(staged);
+        pending.push((staged, meta));
         tracker.inc_files(1);
     }
 
     // The gzip and zstd checksums sit at the very end, after the last tar entry.
     io::copy(&mut archive.into_inner(), &mut io::sink())?;
     cancel.check()?;
-    for staged in pending {
-        extraction.commit(staged)?;
+    for (staged, meta) in pending {
+        extraction.commit(staged, meta)?;
     }
+    extraction.finish();
 
     tracker.finish();
     let snap = tracker.snapshot();

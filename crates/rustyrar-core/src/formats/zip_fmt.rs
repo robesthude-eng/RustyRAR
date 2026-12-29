@@ -1,17 +1,20 @@
 use rayon::prelude::*;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::collections::HashSet;
+use std::io::{self, BufReader, BufWriter, Cursor, Read, Seek, Write};
+use std::time::SystemTime;
 use std::path::Path;
-use zip::write::SimpleFileOptions;
+use chrono::{Datelike, Timelike};
+use zip::write::{FileOptions, SimpleFileOptions};
 use zip::{AesMode, CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::formats::{build_listing, collect_input_items, make_entry, matches_selection};
+use crate::formats::{InputItem, build_listing, collect_input_items, make_entry, matches_selection};
 use crate::model::{
     ArchiveFormat, ArchiveListing, CompressionLevel, OperationSummary, PreviewContent, TestSummary,
 };
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedWriter};
-use crate::safety::{Extraction, Limited};
+use crate::safety::{ConflictPolicy, EntryMeta, Extraction, Limited, from_local_time};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
 use crate::RustyRarError;
 
@@ -103,14 +106,130 @@ pub fn list_zip(path: &Path, password: Option<&str>) -> Result<ArchiveListing, R
     build_listing(path, ArchiveFormat::Zip, entries)
 }
 
-/// Create a `.zip` archive with optional AES-256 encryption. Files are streamed one by one,
-/// so memory use does not grow with the size of the input.
+/// Files up to this size are compressed in parallel, in memory.
+const PARALLEL_FILE_LIMIT: u64 = 32 * 1024 * 1024;
+/// Most input bytes held in memory by one parallel batch.
+const BATCH_BYTES: u64 = 128 * 1024 * 1024;
+const BATCH_FILES: usize = 512;
+
+/// Options for one entry: compression, encryption, and the file's time and permissions.
+fn entry_options<'k>(
+    item: &InputItem,
+    level: CompressionLevel,
+    password: Option<&'k str>,
+) -> FileOptions<'k, 'static, ()> {
+    let mut options = if level == CompressionLevel::Store {
+        SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
+    } else {
+        SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(level.zip_level()))
+    };
+    if let Ok(meta) = fs::metadata(&item.disk_path) {
+        if let Some(time) = meta.modified().ok().and_then(to_zip_time) {
+            options = options.last_modified_time(time);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            options = options.unix_permissions(meta.permissions().mode() & 0o777);
+        }
+    }
+    // The margin covers data that grows when it cannot be compressed.
+    options = options.large_file(item.size >= u64::from(u32::MAX) - 64 * 1024 * 1024);
+    match password {
+        Some(pw) if !item.is_dir => options.with_aes_encryption(AesMode::Aes256, pw),
+        _ => options,
+    }
+}
+
+fn write_zip_item<W: Write + Seek>(
+    writer: &mut ZipWriter<W>,
+    item: &InputItem,
+    level: CompressionLevel,
+    password: Option<&str>,
+    tracker: &ProgressTracker,
+    cancel: &CancelToken,
+) -> Result<(), RustyRarError> {
+    cancel.check()?;
+    tracker.set_current_file(&item.archive_path);
+    if item.is_dir {
+        writer.add_directory(&item.archive_path, entry_options(item, level, None))?;
+        return Ok(());
+    }
+    writer.start_file(&item.archive_path, entry_options(item, level, password))?;
+    let mut file = File::open(&item.disk_path)?;
+    let mut tw = TrackedWriter::new(writer, tracker, cancel);
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        tw.write_all(&buf[..n])?;
+    }
+    tracker.inc_files(1);
+    Ok(())
+}
+
+/// Writes all items in order. Runs of small files are compressed on all worker threads into
+/// one-entry archives, whose compressed data is then copied as is. Large files are streamed.
+fn write_zip_items<W: Write + Seek>(
+    writer: &mut ZipWriter<W>,
+    items: &[InputItem],
+    level: CompressionLevel,
+    password: Option<&str>,
+    threads: usize,
+    tracker: &ProgressTracker,
+    cancel: &CancelToken,
+) -> Result<(), RustyRarError> {
+    let pool = build_rayon_pool(threads)?;
+    let parallel = |item: &InputItem| !item.is_dir && item.size <= PARALLEL_FILE_LIMIT;
+    let mut start = 0;
+    while start < items.len() {
+        let mut end = start;
+        let mut bytes = 0;
+        while end < items.len()
+            && end - start < BATCH_FILES
+            && parallel(&items[end])
+            && bytes + items[end].size <= BATCH_BYTES
+        {
+            bytes += items[end].size;
+            end += 1;
+        }
+        if end - start < 2 {
+            write_zip_item(writer, &items[start], level, password, tracker, cancel)?;
+            start += 1;
+            continue;
+        }
+        let packed: Vec<Vec<u8>> = pool.install(|| {
+            items[start..end]
+                .par_iter()
+                .map(|item| -> Result<Vec<u8>, RustyRarError> {
+                    let mut single = ZipWriter::new(Cursor::new(Vec::new()));
+                    write_zip_item(&mut single, item, level, password, tracker, cancel)?;
+                    Ok(single.finish()?.into_inner())
+                })
+                .collect::<Result<_, _>>()
+        })?;
+        for data in packed {
+            cancel.check()?;
+            let mut single = ZipArchive::new(Cursor::new(data))?;
+            writer.raw_copy_file(single.by_index_raw(0)?)?;
+        }
+        start = end;
+    }
+    Ok(())
+}
+
+/// Create a `.zip` archive with optional AES-256 encryption. Small files are compressed in
+/// parallel in bounded batches, so memory use does not grow with the size of the input.
 pub fn create_zip(
     inputs: &[std::path::PathBuf],
     output_path: &Path,
     level: CompressionLevel,
     password: Option<&str>,
-    _threads: usize,
+    threads: usize,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
@@ -125,50 +244,67 @@ pub fn create_zip(
 
     let out_file = BufWriter::with_capacity(1024 * 1024, File::create(output_path)?);
     let mut writer = ZipWriter::new(out_file);
-
-    let base_options = if level == CompressionLevel::Store {
-        SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
-    } else {
-        SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .compression_level(Some(level.zip_level()))
-    };
-
-    let file_options = if let Some(pw) = password {
-        base_options.with_aes_encryption(AesMode::Aes256, pw)
-    } else {
-        base_options
-    };
-
-    let mut buf = vec![0u8; 1024 * 1024];
-    for item in items {
-        cancel.check()?;
-        tracker.set_current_file(&item.archive_path);
-        if item.is_dir {
-            writer.add_directory(&item.archive_path, SimpleFileOptions::default())?;
-            continue;
-        }
-        // The margin covers data that grows when it cannot be compressed.
-        let large = item.size >= u64::from(u32::MAX) - 64 * 1024 * 1024;
-        writer.start_file(&item.archive_path, file_options.large_file(large))?;
-        let mut file = File::open(&item.disk_path)?;
-        let mut tw = TrackedWriter::new(&mut writer, tracker, cancel);
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            tw.write_all(&buf[..n])?;
-        }
-        tracker.inc_files(1);
-    }
-
-    writer.finish()?;
+    write_zip_items(&mut writer, &items, level, password, threads, tracker, cancel)?;
+    writer.finish()?.flush()?;
     tracker.finish();
     let snap = tracker.snapshot();
 
     Ok(OperationSummary {
         output_path: output_path.to_path_buf(),
+        format: ArchiveFormat::Zip,
+        files_processed: snap.files_done,
+        bytes_processed: snap.bytes_done,
+        elapsed_ms: snap.elapsed_ms,
+        average_speed_mb_s: snap.speed_mb_s,
+    })
+}
+
+/// Writes a copy of the ZIP at `source` to `output`, without the entries matched by `delete`
+/// and with `add` appended. Added files replace entries with the same name. Kept entries are
+/// copied as compressed data, so nothing is recompressed and no password is needed for them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rewrite_zip(
+    source: &Path,
+    output: &Path,
+    add: &[std::path::PathBuf],
+    delete: &[String],
+    level: CompressionLevel,
+    password: Option<&str>,
+    threads: usize,
+    tracker: &ProgressTracker,
+    cancel: &CancelToken,
+) -> Result<OperationSummary, RustyRarError> {
+    let (items, total_bytes) = if add.is_empty() {
+        (Vec::new(), 0)
+    } else {
+        collect_input_items(add)?
+    };
+    let added: HashSet<&str> = items.iter().map(|i| i.archive_path.as_str()).collect();
+    tracker.set_totals(items.iter().filter(|i| !i.is_dir).count() as u64, total_bytes);
+
+    let mut archive = ZipArchive::new(BufReader::new(File::open(source)?))?;
+    let mut writer = ZipWriter::new(BufWriter::new(File::create(output)?));
+    let mut deleted = 0usize;
+    for i in 0..archive.len() {
+        cancel.check()?;
+        let entry = archive.by_index_raw(i)?;
+        let name = entry.name()?.into_owned();
+        let name = name.trim_end_matches('/');
+        if !delete.is_empty() && matches_selection(name, delete) {
+            deleted += 1;
+        } else if !added.contains(name) {
+            writer.raw_copy_file(entry)?;
+        }
+    }
+    if !delete.is_empty() && deleted == 0 {
+        return Err(RustyRarError::EntryNotFound(delete.join(", ")));
+    }
+    write_zip_items(&mut writer, &items, level, password, threads, tracker, cancel)?;
+    writer.finish()?.flush()?;
+    tracker.finish();
+    let snap = tracker.snapshot();
+    Ok(OperationSummary {
+        output_path: output.to_path_buf(),
         format: ArchiveFormat::Zip,
         files_processed: snap.files_done,
         bytes_processed: snap.bytes_done,
@@ -185,7 +321,7 @@ pub fn extract_zip(
     dest_dir: &Path,
     password: Option<&str>,
     selected: &[String],
-    overwrite: bool,
+    policy: ConflictPolicy,
     threads: usize,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
@@ -196,6 +332,7 @@ pub fn extract_zip(
     let mut index_archive = ZipArchive::new(BufReader::new(File::open(archive_path)?))?;
     let mut file_indices: Vec<usize> = Vec::new();
     let mut total_bytes = 0u64;
+    let extraction = Extraction::new(archive_path, policy);
 
     for i in 0..index_archive.len() {
         cancel.check()?;
@@ -225,12 +362,17 @@ pub fn extract_zip(
         }
         let target = sanitize_extract_path(dest_dir, &raw_name)?;
         if is_dir {
-            fs::create_dir_all(&target)?;
+            let modified = index_archive
+                .by_index_raw(i)
+                .ok()
+                .and_then(|e| zip_system_time(e.last_modified()));
+            extraction.directory(&target, EntryMeta { modified, mode: None })?;
         } else {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
-            if target.exists() && !overwrite {
+            // Fail before anything is written.
+            if policy == ConflictPolicy::Fail && target.exists() {
                 return Err(RustyRarError::AlreadyExists(target.display().to_string()));
             }
             total_bytes = total_bytes.saturating_add(size);
@@ -239,7 +381,6 @@ pub fn extract_zip(
     }
 
     tracker.set_totals(file_indices.len() as u64, total_bytes);
-    let extraction = Extraction::new(archive_path, overwrite);
 
     let pool = build_rayon_pool(threads)?;
     let pw_owned = password.map(str::to_owned);
@@ -281,7 +422,15 @@ pub fn extract_zip(
                     if let Some(parent) = target.parent() {
                         fs::create_dir_all(parent)?;
                     }
-                    let (staged, file) = extraction.stage(&target)?;
+                    let meta = EntryMeta {
+                        modified: zip_system_time(entry.last_modified()),
+                        mode: entry.unix_mode(),
+                    };
+                    let Some((staged, file)) = extraction.stage(&target)? else {
+                        tracker.inc_bytes(entry.size());
+                        tracker.inc_files(1);
+                        return Ok(());
+                    };
                     let mut writer = TrackedWriter::new(
                         Limited {
                             inner: BufWriter::with_capacity(1024 * 1024, file),
@@ -300,7 +449,7 @@ pub fn extract_zip(
                     }
                     writer.flush()?;
                     drop(writer);
-                    extraction.commit(staged)?;
+                    extraction.commit(staged, meta)?;
                     tracker.inc_files(1);
                     Ok(())
                 },
@@ -308,6 +457,7 @@ pub fn extract_zip(
             .try_for_each(|result| result)
     })?;
 
+    extraction.finish();
     tracker.finish();
     let snap = tracker.snapshot();
     Ok(OperationSummary {
@@ -449,4 +599,25 @@ pub fn build_rayon_pool(threads: usize) -> Result<rayon::ThreadPool, RustyRarErr
     builder
         .build()
         .map_err(|e| RustyRarError::Other(format!("failed to initialize worker pool: {e}")))
+}
+
+fn zip_system_time(time: Option<zip::DateTime>) -> Option<SystemTime> {
+    let t = time?;
+    let naive = chrono::NaiveDate::from_ymd_opt(t.year().into(), t.month().into(), t.day().into())?
+        .and_hms_opt(t.hour().into(), t.minute().into(), t.second().into())?;
+    from_local_time(naive)
+}
+
+/// ZIP stores local time with a two-second step. Times before 1980 cannot be stored.
+fn to_zip_time(time: SystemTime) -> Option<zip::DateTime> {
+    let t = chrono::DateTime::<chrono::Local>::from(time).naive_local();
+    zip::DateTime::from_date_and_time(
+        u16::try_from(t.year()).ok()?,
+        t.month() as u8,
+        t.day() as u8,
+        t.hour() as u8,
+        t.minute() as u8,
+        t.second() as u8,
+    )
+    .ok()
 }

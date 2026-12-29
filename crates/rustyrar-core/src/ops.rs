@@ -4,10 +4,12 @@ use crate::detect::{archive_folder_stem, detect_format};
 use crate::formats::{rar_fmt, sevenz_fmt, tar_fmt, zip_fmt, zstd_fmt};
 use crate::model::{
     ArchiveFormat, ArchiveListing, CreateOptions, ExtractOptions, ExtractTarget, OperationSummary,
-    PreviewContent, RepairSummary, TestSummary,
+    PreviewContent, RepairSummary, TestSummary, UpdateOptions,
 };
 use crate::progress::{CancelToken, ProgressTracker};
-use crate::safety::{parent_of, same_file, TEMP_PREFIX};
+use crate::formats::matches_selection;
+use crate::safety::{parent_of, same_file, ConflictPolicy, TEMP_PREFIX};
+use crate::security::sanitize_extract_path;
 use crate::RustyRarError;
 
 /// Inspect an archive's contents without extracting it to disk.
@@ -60,6 +62,40 @@ pub fn extract_archive(
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
+    let policy = if opts.overwrite {
+        ConflictPolicy::Overwrite
+    } else {
+        ConflictPolicy::Fail
+    };
+    extract_archive_with(opts, policy, threads, tracker, cancel)
+}
+
+/// Paths of files that extracting `opts` would replace. Ask the user before extracting
+/// if this is not empty.
+pub fn find_conflicts(opts: &ExtractOptions) -> Result<Vec<PathBuf>, RustyRarError> {
+    let dest = resolve_extract_destination(&opts.archive_path, &opts.target);
+    let listing = list_archive(
+        &opts.archive_path,
+        opts.password.as_deref().filter(|s| !s.is_empty()),
+    )?;
+    Ok(listing
+        .entries
+        .iter()
+        .filter(|e| !e.is_dir && matches_selection(&e.path, &opts.selected_entries))
+        .filter_map(|e| sanitize_extract_path(&dest, &e.path).ok())
+        .filter(|path| path.is_file())
+        .collect())
+}
+
+/// Like [`extract_archive`], with an explicit rule for existing files.
+/// `opts.overwrite` is ignored.
+pub fn extract_archive_with(
+    opts: &ExtractOptions,
+    policy: ConflictPolicy,
+    threads: usize,
+    tracker: &ProgressTracker,
+    cancel: &CancelToken,
+) -> Result<OperationSummary, RustyRarError> {
     let format = detect_format(&opts.archive_path)?;
     let dest_dir = resolve_extract_destination(&opts.archive_path, &opts.target);
     let pw = opts.password.as_deref().filter(|s| !s.is_empty());
@@ -70,7 +106,7 @@ pub fn extract_archive(
             &dest_dir,
             pw,
             &opts.selected_entries,
-            opts.overwrite,
+            policy,
             threads,
             tracker,
             cancel,
@@ -80,7 +116,7 @@ pub fn extract_archive(
             &dest_dir,
             pw,
             &opts.selected_entries,
-            opts.overwrite,
+            policy,
             tracker,
             cancel,
         ),
@@ -89,7 +125,7 @@ pub fn extract_archive(
             &dest_dir,
             pw,
             &opts.selected_entries,
-            opts.overwrite,
+            policy,
             tracker,
             cancel,
         ),
@@ -99,7 +135,7 @@ pub fn extract_archive(
                 &dest_dir,
                 format,
                 &opts.selected_entries,
-                opts.overwrite,
+                policy,
                 tracker,
                 cancel,
             )
@@ -107,7 +143,7 @@ pub fn extract_archive(
         ArchiveFormat::Zst => zstd_fmt::extract_zst(
             &opts.archive_path,
             &dest_dir,
-            opts.overwrite,
+            policy,
             tracker,
             cancel,
         ),
@@ -208,6 +244,7 @@ pub fn create_archive(
             output_path,
             opts.level,
             pw,
+            opts.threads,
             tracker,
             cancel,
         ),
@@ -234,6 +271,7 @@ pub fn create_archive(
             &opts.rar,
             opts.level,
             pw,
+            opts.threads,
             tracker,
             cancel,
         ),
@@ -290,4 +328,44 @@ pub fn preview_entry(
         }
         ArchiveFormat::Zst => zstd_fmt::preview_zst(archive_path, entry_path),
     }
+}
+
+/// Add files to, or delete entries from, an existing ZIP archive. The archive is rebuilt in a
+/// temporary file and replaced only when that succeeded.
+pub fn update_archive(
+    opts: &UpdateOptions,
+    tracker: &ProgressTracker,
+    cancel: &CancelToken,
+) -> Result<OperationSummary, RustyRarError> {
+    let format = detect_format(&opts.archive_path)?;
+    if format != ArchiveFormat::Zip {
+        return Err(RustyRarError::UnsupportedFormat(format!(
+            "adding and deleting entries works with ZIP archives, not {}",
+            format.label()
+        )));
+    }
+    if opts.add.is_empty() && opts.delete.is_empty() {
+        return Err(RustyRarError::InvalidInput("nothing to add or delete".to_owned()));
+    }
+    reject_output_as_input(&opts.archive_path, &opts.add)?;
+    let result = write_staged(&opts.archive_path, |staged| {
+        let summary = zip_fmt::rewrite_zip(
+            &opts.archive_path,
+            staged,
+            &opts.add,
+            &opts.delete,
+            opts.level,
+            opts.password.as_deref().filter(|s| !s.is_empty()),
+            opts.threads,
+            tracker,
+            cancel,
+        )?;
+        cancel.check()?;
+        Ok((summary, staged.to_path_buf()))
+    })
+    .map(|(mut summary, path)| {
+        summary.output_path = path;
+        summary
+    });
+    cancelled_or(result, cancel)
 }

@@ -15,12 +15,15 @@ pub use detect::{archive_folder_stem, detect_by_extension, detect_format};
 pub use model::{
     ArchiveEntry, ArchiveFormat, ArchiveListing, CompressionLevel, CreateOptions, ExtractOptions,
     ExtractTarget, OperationSummary, PreviewContent, RarOptions, RepairSummary, TestSummary,
+    UpdateOptions,
 };
 pub use ops::{
-    create_archive, extract_archive, list_archive, preview_entry, repair_rar,
+    create_archive, extract_archive, extract_archive_with, find_conflicts, list_archive,
+    preview_entry, repair_rar, update_archive,
     resolve_extract_destination, test_archive,
 };
 pub use progress::{CancelToken, ProgressEvent, ProgressTracker};
+pub use safety::ConflictPolicy;
 pub use security::{normalize_archive_entry_path, sanitize_extract_path};
 
 #[derive(Debug, Error)]

@@ -113,7 +113,7 @@ impl CompressionLevel {
             Self::Store => 0,
             Self::Fast => 1,
             Self::Normal => 5,
-            Self::Maximum => 9,
+            Self::Maximum => 7,
         }
     }
 }
@@ -268,4 +268,18 @@ pub enum PreviewContent {
         hex_head: String,
         message: String,
     },
+}
+
+/// Changes to an existing archive, see [`crate::update_archive`].
+#[derive(Debug, Clone)]
+pub struct UpdateOptions {
+    pub archive_path: PathBuf,
+    /// Files and folders to add. They replace entries with the same name.
+    pub add: Vec<PathBuf>,
+    /// Entries or folders inside the archive to delete.
+    pub delete: Vec<String>,
+    pub level: CompressionLevel,
+    /// Encrypts the added files with AES-256.
+    pub password: Option<String>,
+    pub threads: usize,
 }

@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
 use crate::progress::{CancelToken, ProgressTracker, TrackedReader, TrackedWriter};
-use crate::safety::{Extraction, Limited};
+use crate::safety::{ConflictPolicy, EntryMeta, Extraction, Limited};
 use crate::security::sanitize_extract_path;
 use crate::RustyRarError;
 
@@ -116,7 +116,7 @@ pub fn create_zst(
 pub fn extract_zst(
     archive_path: &Path,
     dest_dir: &Path,
-    overwrite: bool,
+    policy: ConflictPolicy,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
@@ -129,8 +129,23 @@ pub fn extract_zst(
     tracker.set_current_file(&out_name);
 
     let mut decoder = zstd::stream::read::Decoder::new(BufReader::new(File::open(archive_path)?))?;
-    let extraction = Extraction::new(archive_path, overwrite);
-    let (staged, file) = extraction.stage(&target)?;
+    let extraction = Extraction::new(archive_path, policy);
+    // Like zstd itself, give the file the time of the compressed file.
+    let meta = EntryMeta {
+        modified: fs::metadata(archive_path).and_then(|m| m.modified()).ok(),
+        mode: None,
+    };
+    let Some((staged, file)) = extraction.stage(&target)? else {
+        tracker.finish();
+        return Ok(OperationSummary {
+            output_path: dest_dir.to_path_buf(),
+            format: ArchiveFormat::Zst,
+            files_processed: 0,
+            bytes_processed: 0,
+            elapsed_ms: tracker.elapsed().as_millis() as u64,
+            average_speed_mb_s: 0.0,
+        });
+    };
     let mut writer = TrackedWriter::new(
         Limited {
             inner: BufWriter::new(file),
@@ -142,7 +157,7 @@ pub fn extract_zst(
     io::copy(&mut decoder, &mut writer)?;
     writer.flush()?;
     drop(writer);
-    extraction.commit(staged)?;
+    extraction.commit(staged, meta)?;
 
     tracker.inc_files(1);
     tracker.finish();

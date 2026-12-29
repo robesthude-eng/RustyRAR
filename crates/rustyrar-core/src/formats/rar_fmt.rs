@@ -2,7 +2,7 @@ use std::ffi::{CStr, CString};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 use std::path::PathBuf;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
@@ -20,7 +20,7 @@ use crate::model::{
 };
 use crate::preview::build_preview;
 use crate::progress::{CancelToken, ProgressTracker};
-use crate::safety::{Budget, Extraction};
+use crate::safety::{from_local_time, ConflictPolicy, EntryMeta, Budget, Extraction};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
 use crate::RustyRarError;
 
@@ -53,6 +53,8 @@ struct RarEntryMeta {
     unpacked_size: u64,
     file_time: u32,
     file_crc: u32,
+    /// Modification time and permissions to restore.
+    restore: EntryMeta,
 }
 
 const MAX_COLLECT_BYTES: usize = 32 * 1024 * 1024;
@@ -331,10 +333,32 @@ fn walk_rar_archive(
             unpacked_size: header.unp_size as u64 | ((header.unp_size_high as u64) << 32),
             file_time: header.file_time,
             file_crc: header.file_crc,
+            restore: header_restore(&header),
         };
         on_entry(handle.0, &meta)?;
     }
     Ok(())
+}
+
+/// RAR5 stores an exact UTC time (a Windows FILETIME); older archives only the DOS time.
+fn header_restore(header: &sys::HeaderDataEx) -> EntryMeta {
+    /// 100 ns ticks between 1601-01-01 and 1970-01-01.
+    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+    const HOST_UNIX: u32 = 3;
+    let ticks = (header.mtime_high as u64) << 32 | header.mtime_low as u64;
+    let modified = if ticks > UNIX_EPOCH_TICKS {
+        let since = ticks - UNIX_EPOCH_TICKS;
+        Some(
+            UNIX_EPOCH
+                + Duration::new(since / 10_000_000, (since % 10_000_000) as u32 * 100),
+        )
+    } else {
+        dos_time(header.file_time).and_then(from_local_time)
+    };
+    EntryMeta {
+        modified,
+        mode: (header.host_os == HOST_UNIX).then_some(header.file_attr),
+    }
 }
 
 /// Entry name from the header. Windows keeps the wide field, other systems the narrow one.
@@ -366,7 +390,7 @@ pub fn extract_rar(
     dest_dir: &Path,
     password: Option<&str>,
     selected: &[String],
-    overwrite: bool,
+    policy: ConflictPolicy,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
@@ -379,7 +403,7 @@ pub fn extract_rar(
     }
 
     let volume_dir = volume_dir_of(archive_path);
-    let extraction = Extraction::new(archive_path, overwrite);
+    let extraction = Extraction::new(archive_path, policy);
     walk_rar_archive(archive_path, password, |handle, meta| {
         cancel.check()?;
         let norm = normalize_archive_entry_path(&meta.raw_name)?;
@@ -390,13 +414,17 @@ pub fn extract_rar(
         let target = sanitize_extract_path(dest_dir, &meta.raw_name)?;
         tracker.set_current_file(&norm);
         if meta.is_dir {
-            fs::create_dir_all(&target)?;
+            extraction.directory(&target, meta.restore)?;
             return skip_entry(handle);
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let (staged, file) = extraction.stage(&target)?;
+        let Some((staged, file)) = extraction.stage(&target)? else {
+            tracker.inc_bytes(meta.unpacked_size);
+            tracker.inc_files(1);
+            return skip_entry(handle);
+        };
         let mut sink = StreamSink {
             budget: Some(&extraction.budget),
             volume_dir: &volume_dir,
@@ -419,7 +447,7 @@ pub fn extract_rar(
         result?;
         let written = sink.written;
         drop(sink);
-        extraction.commit(staged)?;
+        extraction.commit(staged, meta.restore)?;
         if written < meta.unpacked_size {
             tracker.inc_bytes(meta.unpacked_size - written);
         }
@@ -427,6 +455,7 @@ pub fn extract_rar(
         Ok(())
     })?;
 
+    extraction.finish();
     tracker.finish();
     let snap = tracker.snapshot();
     Ok(OperationSummary {
@@ -540,16 +569,24 @@ pub fn preview_rar(
 /// This does not call WinRAR or UnRAR, and it does not use their code. The archive
 /// structure comes from the public RAR5 format description. Test with the UnRAR-based
 /// reader in this crate, and with WinRAR itself where you can.
+#[allow(clippy::too_many_arguments)] // same shape as the other writers
 pub fn create_rar(
     inputs: &[PathBuf],
     output_path: &Path,
     rar: &RarOptions,
     level: CompressionLevel,
     password: Option<&str>,
+    threads: usize,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
     cancel.check()?;
+    // 0 = all cores. rar-rs packs noticeably tighter on one thread but is many times slower
+    // there, so only "maximum" without an explicit thread count pays that price.
+    rar_rs::set_compression_threads(match (threads, level) {
+        (0, CompressionLevel::Maximum) => 1,
+        _ => threads,
+    });
     validate_rar_options(rar, password)?;
 
     let level_value = rar.level.unwrap_or(match level {
@@ -735,13 +772,16 @@ pub fn repair_rar(
 
 /// UnRAR reports the time in MS-DOS format (local time), not as Unix seconds.
 fn format_dos_time(dos: u32) -> Option<String> {
+    Some(dos_time(dos)?.format("%Y-%m-%d %H:%M:%S").to_string())
+}
+
+fn dos_time(dos: u32) -> Option<chrono::NaiveDateTime> {
     let date = chrono::NaiveDate::from_ymd_opt(
         1980 + (dos >> 25) as i32,
         (dos >> 21) & 0x0F,
         (dos >> 16) & 0x1F,
     )?;
-    let time = date.and_hms_opt((dos >> 11) & 0x1F, (dos >> 5) & 0x3F, (dos & 0x1F) * 2)?;
-    Some(time.format("%Y-%m-%d %H:%M:%S").to_string())
+    date.and_hms_opt((dos >> 11) & 0x1F, (dos >> 5) & 0x3F, (dos & 0x1F) * 2)
 }
 
 /// Turns an UnRAR result code into our error type.

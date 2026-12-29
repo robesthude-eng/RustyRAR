@@ -77,6 +77,14 @@ Right-click any archive in Windows Explorer and choose **Extract Here**, **Extra
 - If `rar-rs` is missing from the build, RAR creation returns a clear error. The app does not fall back to an external `Rar.exe`.
 - RAR and WinRAR are trademarks of RARLAB. RustyRAR is not affiliated with or endorsed by RARLAB. Third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Speed and limits
+
+- ZIP compresses small files (up to 32 MB each) on all cores. A single large file uses one core.
+- 7z uses up to 8 threads and solid blocks of up to 64 MB.
+- RAR **Fast** and **Normal** use all cores, but in this mode `rar-rs` packs Normal about as tightly as Fast. **Maximum** (or `--threads 1`) packs tighter and is much slower, roughly 1 MB/s.
+- File times and Unix permissions are restored on extraction. NTFS permissions, alternate data streams and symbolic links are not stored.
+- Adding and deleting entries works for ZIP only.
+
 ## Desktop vs CLI
 
 Both executables share the same Rust engine (`rustyrar-core`):
@@ -90,7 +98,19 @@ rustyrar.exe create backup.zip .\folder --level maximum --password "secret"
 rustyrar.exe extract bundle.7z --to-folder
 rustyrar.exe extract bundle.rar --here
 rustyrar.exe test bundle.zip
+
+# Existing files are never replaced unless you say so
+rustyrar.exe extract bundle.zip --skip-existing   # or --rename, --overwrite
+
+# Change a ZIP without recompressing what is already in it
+rustyrar.exe add bundle.zip notes.txt
+rustyrar.exe delete bundle.zip folder/old.log
+
+# Keeps the password out of the process list
+$env:RUSTYRAR_PASSWORD = "secret"; rustyrar.exe extract secret.7z
 ```
+
+Ctrl+C cancels cleanly: no temporary files are left and existing files stay as they were.
 
 ## Releases
 
@@ -171,7 +191,7 @@ RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It conne
 
 ## Acknowledgements
 
-UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, egui, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
+UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, egui, `zip`, `flate2`, `tar`, `sevenz-rust2`, `zstd`, `unrar_sys`, `rar-rs`, and `rayon`.
 
 ## Author & License
 

@@ -1,28 +1,32 @@
-use sevenz_rust::{
-    AesEncoderOptions, Password, SevenZArchiveEntry, SevenZMethod, SevenZMethodConfiguration,
-    SevenZReader, SevenZWriter,
+use sevenz_rust2::encoder_options::{AesEncoderOptions, Lzma2Options};
+use sevenz_rust2::{
+    ArchiveEntry, ArchiveReader, ArchiveWriter, EncoderConfiguration, EncoderMethod, Password,
+    SourceReader,
 };
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
-use crate::formats::{build_listing, collect_input_items, make_entry, matches_selection};
+use crate::formats::{InputItem, build_listing, collect_input_items, make_entry, matches_selection};
 use crate::model::{
     ArchiveFormat, ArchiveListing, CompressionLevel, OperationSummary, PreviewContent, TestSummary,
 };
 use crate::preview::{build_preview, max_preview_bytes_for_entry};
-use crate::progress::{CancelToken, ProgressTracker, TrackedReader, TrackedWriter};
-use crate::safety::{Extraction, Limited};
+use crate::progress::{CancelToken, ProgressTracker, TrackedWriter};
+use crate::safety::{ConflictPolicy, EntryMeta, Extraction, Limited};
 use crate::security::{normalize_archive_entry_path, sanitize_extract_path};
 use crate::RustyRarError;
 
+const UNIX_EXTENSION: u32 = 0x8000;
+
 pub fn list_7z(path: &Path, password: Option<&str>) -> Result<ArchiveListing, RustyRarError> {
     let pw = password.map(Password::from).unwrap_or_else(Password::empty);
-    let reader = SevenZReader::open(path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
-    let archive_encrypted = reader.archive().folders.iter().any(|fold| {
+    let reader = ArchiveReader::open(path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
+    let archive_encrypted = reader.archive().blocks.iter().any(|fold| {
         fold.coders
             .iter()
-            .any(|c| c.decompression_method_id() == [0x06, 0xf1, 0x07, 0x01])
+            .any(|c| c.encoder_method_id() == [0x06, 0xf1, 0x07, 0x01])
     });
     let mut entries = Vec::with_capacity(reader.archive().files.len());
 
@@ -34,11 +38,11 @@ pub fn list_7z(path: &Path, password: Option<&str>) -> Result<ArchiveListing, Ru
             if norm.is_empty() {
                 continue;
             }
-            let modified = if f.has_last_modified_date {
-                Some(format!("{:?}", f.last_modified_date))
-            } else {
-                None
-            };
+            let modified = f.has_last_modified_date.then(|| {
+                chrono::DateTime::<chrono::Local>::from(SystemTime::from(f.last_modified_date))
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            });
             entries.push(make_entry(
                 &norm,
                 f.is_directory(),
@@ -55,11 +59,71 @@ pub fn list_7z(path: &Path, password: Option<&str>) -> Result<ArchiveListing, Ru
     build_listing(path, ArchiveFormat::SevenZ, entries)
 }
 
+/// Small files are compressed together (solid), which packs far better. A block is limited
+/// so that extracting one file does not mean unpacking the whole archive.
+const SOLID_BLOCK_BYTES: u64 = 64 * 1024 * 1024;
+const SOLID_BLOCK_FILES: usize = 1024;
+/// More workers than this need too much memory.
+const MAX_LZMA_THREADS: usize = 8;
+
+/// Opens its file on the first read and closes it at the end, so that a solid block of many
+/// files does not hold them all open.
+struct LazyFile<'a> {
+    path: &'a Path,
+    name: &'a str,
+    file: Option<File>,
+    done: bool,
+    tracker: &'a ProgressTracker,
+    cancel: &'a CancelToken,
+}
+
+impl Read for LazyFile<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(io::Error::other("operation cancelled"));
+        }
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        if self.file.is_none() {
+            self.tracker.set_current_file(self.name);
+            self.file = Some(File::open(self.path)?);
+        }
+        let n = match self.file.as_mut() {
+            Some(file) => file.read(buf)?,
+            None => 0,
+        };
+        if n == 0 {
+            self.done = true;
+            self.file = None;
+            self.tracker.inc_files(1);
+        }
+        self.tracker.inc_bytes(n as u64);
+        Ok(n)
+    }
+}
+
+fn archive_entry(item: &InputItem) -> ArchiveEntry {
+    #[allow(unused_mut)]
+    let mut entry = ArchiveEntry::from_path(&item.disk_path, item.archive_path.clone());
+    // The p7zip convention: Unix mode in the high half of the Windows attributes.
+    #[cfg(unix)]
+    if let Ok(meta) = fs::metadata(&item.disk_path) {
+        use std::os::unix::fs::PermissionsExt;
+        let dos = if item.is_dir { 0x10 } else { 0x20 };
+        entry.windows_attributes = (meta.permissions().mode() << 16) | UNIX_EXTENSION | dos;
+        entry.has_windows_attributes = true;
+    }
+    entry
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn create_7z(
     inputs: &[std::path::PathBuf],
     output_path: &Path,
     level: CompressionLevel,
     password: Option<&str>,
+    threads: usize,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
@@ -72,39 +136,72 @@ pub fn create_7z(
     let file_count = items.iter().filter(|i| !i.is_dir).count() as u64;
     tracker.set_totals(file_count, total_bytes);
 
-    let mut writer = SevenZWriter::create(output_path).map_err(|e| map_7z_error(e, false))?;
-    let base_method = match level {
-        CompressionLevel::Store => SevenZMethodConfiguration::new(SevenZMethod::COPY),
-        _ => {
-            let _preset = level.sevenz_level();
-            SevenZMethodConfiguration::new(SevenZMethod::LZMA2)
-        }
+    let threads = if threads == 0 {
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    } else {
+        threads
+    }
+    .min(MAX_LZMA_THREADS) as u32;
+    let compression: EncoderConfiguration = if level == CompressionLevel::Store {
+        EncoderConfiguration::new(EncoderMethod::COPY)
+    } else {
+        let preset = level.sevenz_level();
+        // Each worker compresses its own chunk; 0 asks for one dictionary size per chunk.
+        Lzma2Options::from_level_mt(preset, threads, 0).into()
     };
 
-    if let Some(pw) = password {
-        writer.set_content_methods(vec![
+    let mut writer = ArchiveWriter::create(output_path).map_err(|e| map_7z_error(e, false))?;
+    match password {
+        Some(pw) => writer.set_content_methods(vec![
             AesEncoderOptions::new(Password::from(pw)).into(),
-            base_method,
-        ]);
-    } else {
-        writer.set_content_methods(vec![base_method]);
-    }
+            compression,
+        ]),
+        None => writer.set_content_methods(vec![compression]),
+    };
 
-    for item in items {
+    // Folders and empty files have no data stream.
+    let (with_data, without): (Vec<&InputItem>, Vec<&InputItem>) =
+        items.iter().partition(|i| !i.is_dir && i.size > 0);
+    for item in without {
         cancel.check()?;
-        tracker.set_current_file(&item.archive_path);
-        let entry = SevenZArchiveEntry::from_path(&item.disk_path, item.archive_path.clone());
-        if item.is_dir {
-            writer
-                .push_archive_entry::<File>(entry, None)
-                .map_err(|e| map_7z_error(e, false))?;
-        } else {
-            let f = TrackedReader::new(File::open(&item.disk_path)?, tracker, cancel);
-            writer
-                .push_archive_entry(entry, Some(f))
-                .map_err(|e| map_7z_error(e, false))?;
+        writer
+            .push_archive_entry::<File>(archive_entry(item), None)
+            .map_err(|e| map_7z_error(e, false))?;
+        if !item.is_dir {
             tracker.inc_files(1);
         }
+    }
+
+    let mut start = 0;
+    while start < with_data.len() {
+        cancel.check()?;
+        let mut end = start + 1;
+        let mut bytes = with_data[start].size;
+        while end < with_data.len()
+            && end - start < SOLID_BLOCK_FILES
+            && bytes + with_data[end].size <= SOLID_BLOCK_BYTES
+        {
+            bytes += with_data[end].size;
+            end += 1;
+        }
+        let block = &with_data[start..end];
+        let readers: Vec<SourceReader<LazyFile<'_>>> = block
+            .iter()
+            .map(|item| {
+                SourceReader::new(LazyFile {
+                    path: &item.disk_path,
+                    name: &item.archive_path,
+                    file: None,
+                    done: false,
+                    tracker,
+                    cancel,
+                })
+            })
+            .collect();
+        writer
+            .push_archive_entries(block.iter().map(|i| archive_entry(i)).collect(), readers)
+            .map_err(|e| map_7z_error(e, false))?;
+        start = end;
     }
 
     writer.finish()?;
@@ -120,12 +217,22 @@ pub fn create_7z(
     })
 }
 
+fn entry_meta(entry: &ArchiveEntry) -> EntryMeta {
+    EntryMeta {
+        modified: entry
+            .has_last_modified_date
+            .then(|| SystemTime::from(entry.last_modified_date)),
+        mode: (entry.has_windows_attributes && entry.windows_attributes & UNIX_EXTENSION != 0)
+            .then_some(entry.windows_attributes >> 16),
+    }
+}
+
 pub fn extract_7z(
     archive_path: &Path,
     dest_dir: &Path,
     password: Option<&str>,
     selected: &[String],
-    overwrite: bool,
+    policy: ConflictPolicy,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<OperationSummary, RustyRarError> {
@@ -134,7 +241,7 @@ pub fn extract_7z(
 
     let pw = password.map(Password::from).unwrap_or_else(Password::empty);
     let mut reader =
-        SevenZReader::open(archive_path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
+        ArchiveReader::open(archive_path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
 
     let total_files = reader
         .archive()
@@ -147,16 +254,16 @@ pub fn extract_7z(
 
     let dest_owned = dest_dir.to_path_buf();
     let selected_owned = selected.to_vec();
-    let extraction = Extraction::new(archive_path, overwrite);
+    let extraction = Extraction::new(archive_path, policy);
 
     reader
         .for_each_entries(|entry, r| {
             if cancel.is_cancelled() {
-                return Err(sevenz_rust::Error::other("operation cancelled"));
+                return Err(stream_error("operation cancelled"));
             }
             let raw_name = entry.name().to_owned();
             let norm = normalize_archive_entry_path(&raw_name)
-                .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+                .map_err(|e| stream_error(e.to_string()))?;
             if norm.is_empty() || !matches_selection(&norm, &selected_owned) {
                 if !entry.is_directory() {
                     io::copy(r, &mut io::sink())?;
@@ -165,20 +272,28 @@ pub fn extract_7z(
             }
 
             let target = sanitize_extract_path(&dest_owned, &raw_name)
-                .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+                .map_err(|e| stream_error(e.to_string()))?;
             tracker.set_current_file(&norm);
 
             if entry.is_directory() {
-                fs::create_dir_all(&target)?;
+                extraction
+                    .directory(&target, entry_meta(entry))
+                    .map_err(|e| stream_error(e.to_string()))?;
                 return Ok(true);
             }
 
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
-            let (staged, file) = extraction
+            let staged = extraction
                 .stage(&target)
-                .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+                .map_err(|e| stream_error(e.to_string()))?;
+            let Some((staged, file)) = staged else {
+                io::copy(r, &mut io::sink())?;
+                tracker.inc_bytes(entry.size);
+                tracker.inc_files(1);
+                return Ok(true);
+            };
             let mut writer = TrackedWriter::new(
                 Limited {
                     inner: BufWriter::new(file),
@@ -192,13 +307,13 @@ pub fn extract_7z(
             drop(writer);
             // A damaged stream can end early without an error from the decoder.
             if written != entry.size {
-                return Err(sevenz_rust::Error::other(format!(
+                return Err(stream_error(format!(
                     "damaged data: '{norm}' is incomplete"
                 )));
             }
             extraction
-                .commit(staged)
-                .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+                .commit(staged, entry_meta(entry))
+                .map_err(|e| stream_error(e.to_string()))?;
             tracker.inc_files(1);
             Ok(true)
         })
@@ -210,6 +325,7 @@ pub fn extract_7z(
             }
         })?;
 
+    extraction.finish();
     tracker.finish();
     let snap = tracker.snapshot();
     Ok(OperationSummary {
@@ -231,23 +347,23 @@ pub fn test_7z(
     cancel.check()?;
     let pw = password.map(Password::from).unwrap_or_else(Password::empty);
     let mut reader =
-        SevenZReader::open(archive_path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
+        ArchiveReader::open(archive_path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
     let mut tested = 0u64;
     let mut bytes = 0u64;
 
     reader
         .for_each_entries(|entry, r| {
             if cancel.is_cancelled() {
-                return Err(sevenz_rust::Error::other("operation cancelled"));
+                return Err(stream_error("operation cancelled"));
             }
             let _ = normalize_archive_entry_path(entry.name())
-                .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+                .map_err(|e| stream_error(e.to_string()))?;
             tracker.set_current_file(entry.name());
             if !entry.is_directory() {
                 let mut sink = TrackedWriter::new(io::sink(), tracker, cancel);
                 let read = io::copy(r, &mut sink)?;
                 if read != entry.size {
-                    return Err(sevenz_rust::Error::other(format!(
+                    return Err(stream_error(format!(
                         "damaged data: '{}' is incomplete",
                         entry.name()
                     )));
@@ -286,7 +402,7 @@ pub fn preview_7z(
     let max_bytes = max_preview_bytes_for_entry(&target_norm);
     let pw = password.map(Password::from).unwrap_or_else(Password::empty);
     let mut reader =
-        SevenZReader::open(archive_path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
+        ArchiveReader::open(archive_path, pw).map_err(|e| map_7z_error(e, password.is_some()))?;
     let mut found: Option<PreviewContent> = None;
 
     reader
@@ -308,7 +424,12 @@ pub fn preview_7z(
     found.ok_or_else(|| RustyRarError::EntryNotFound(entry_path.to_owned()))
 }
 
-fn map_7z_error(err: sevenz_rust::Error, has_password: bool) -> RustyRarError {
+/// Carries our own message through the 7z reader's callback.
+fn stream_error(message: impl Into<String>) -> sevenz_rust2::Error {
+    sevenz_rust2::Error::Other(message.into().into())
+}
+
+fn map_7z_error(err: sevenz_rust2::Error, has_password: bool) -> RustyRarError {
     let msg = err.to_string();
     let lower = msg.to_ascii_lowercase();
     if lower.contains("password") || lower.contains("maybe bad password") {

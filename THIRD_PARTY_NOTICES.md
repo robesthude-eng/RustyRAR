@@ -78,7 +78,7 @@ Full UnRAR license text: `vendor/unrar/license.txt` in the `unrar_sys-0.5.8` cra
 
 ## 3. Other dependencies
 
-Other crates (`zip`, `sevenz-rust`, `tar`, `zstd`, `flate2`, `rayon`, `walkdir`,
+Other crates (`zip`, `sevenz-rust2` (Apache-2.0), `ctrlc`, `tar`, `zstd`, `flate2`, `rayon`, `walkdir`,
 `eframe`, `tauri`, and others) are under their own permissive licenses, as shown
 in `Cargo.lock` and each crate's metadata. Run `cargo license` or `cargo deny`
 for a full list.
