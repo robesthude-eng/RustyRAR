@@ -6,8 +6,16 @@ name: RAR CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs the same checks on the tag before it publishes anything.
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref to check. Empty means the ref of the event."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -17,7 +25,9 @@ jobs:
     name: Linux (core, cli, zip-slip, RAR)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -31,11 +41,65 @@ jobs:
       - name: Clippy (warnings are errors)
         run: cargo clippy --locked -p rustyrar-core -p rustyrar-cli --all-targets -- -D warnings
 
+      - name: Test and lint the native GUI
+        run: |
+          cargo test --locked --manifest-path crates/rustyrar-native/Cargo.toml
+          cargo clippy --locked --manifest-path crates/rustyrar-native/Cargo.toml --all-targets -- -D warnings
+
+      - name: Read large RAR archives back with RARLAB UnRAR
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unrar
+          cargo build --locked --release -p rustyrar-cli
+          python3 scripts/rar-verify.py target/release/rustyrar
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit (both lockfiles)
+        run: |
+          cargo audit
+          cargo audit --file crates/rustyrar-native/Cargo.lock
+
+      - name: npm audit
+        working-directory: desktop
+        run: npm audit --audit-level=high
+
+  macos:
+    name: macOS (app bundle)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/rustyrar-native -> target
+
+      - name: Build RustyRAR.app with Finder Sync Extension
+        run: |
+          chmod +x macos/build-app.sh
+          ./macos/build-app.sh
+
   windows:
     name: Windows (MSVC build, tests, Tauri desktop)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -61,6 +125,11 @@ jobs:
 
       - name: Clippy on Windows (warnings are errors)
         run: cargo clippy --locked -p rustyrar-core -p rustyrar-cli --all-targets -- -D warnings
+
+      - name: Test and lint the native GUI (updater and shell integration are Windows-only)
+        run: |
+          cargo test --locked --manifest-path crates/rustyrar-native/Cargo.toml
+          cargo clippy --locked --manifest-path crates/rustyrar-native/Cargo.toml --all-targets -- -D warnings
 
       - name: Build release binaries (CLI and native GUI)
         run: |
@@ -117,7 +186,7 @@ jobs:
           "uninstall ok"
 
       - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyRAR-setup-windows-x64
           if-no-files-found: error
@@ -125,7 +194,7 @@ jobs:
           path: target/release/RustyRAR-v*-windows-x64-setup.exe
 
       - name: Upload Windows binaries (download from the run's Artifacts section)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rustyrar-windows-x64
           if-no-files-found: error

@@ -116,15 +116,14 @@ pub fn build_tree_view(
         .map(|c| c.into_values().rev().collect())
         .unwrap_or_default();
     while let Some(row) = stack.pop() {
-        if row.is_dir && expanded.contains(&row.full_path) {
-            if let Some(kids) = children.remove(&row.full_path) {
+        if row.is_dir && expanded.contains(&row.full_path)
+            && let Some(kids) = children.remove(&row.full_path) {
                 let depth = row.depth + 1;
                 stack.extend(kids.into_values().rev().map(|mut k| {
                     k.depth = depth;
                     k
                 }));
             }
-        }
         out.push(row);
     }
     out

@@ -1,80 +1,45 @@
 version: 2
+
+# Monthly and grouped, to keep the number of temporary branches small.
+# Major versions need code changes, so they are upgraded by hand.
+# Security updates are not limited by these rules.
 updates:
-  # Rust workspace (root Cargo.toml + Cargo.lock)
   - package-ecosystem: "cargo"
-    directory: "/"
+    directories:
+      - "/"
+      - "/crates/rustyrar-native"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Europe/Moscow"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "rust"
-    commit-message:
-      prefix: "deps"
-      include: "scope"
+      interval: "monthly"
     groups:
-      rust-minor-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-
-  # Native GUI workspace (has its own Cargo.lock)
-  - package-ecosystem: "cargo"
-    directory: "/crates/rustyrar-native"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Europe/Moscow"
-    open-pull-requests-limit: 3
-    labels:
-      - "dependencies"
-      - "rust"
-      - "native"
+      rust:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # 0.x releases of the GUI toolkit break the API.
+      - dependency-name: "eframe"
     commit-message:
       prefix: "deps"
-      include: "scope"
 
-  # Tauri / React frontend
   - package-ecosystem: "npm"
     directory: "/desktop"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Europe/Moscow"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "javascript"
+      interval: "monthly"
+    groups:
+      npm:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps"
-      include: "scope"
-    groups:
-      npm-minor-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
-  # GitHub Actions (keep workflows up to date)
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Europe/Moscow"
-    open-pull-requests-limit: 3
-    labels:
-      - "dependencies"
-      - "ci"
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
     commit-message:
       prefix: "ci"
-      include: "scope"

@@ -14,12 +14,44 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  check-version:
+    name: Tag matches the version in the sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Compare
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          # The updater compares the built-in version with the tag, so they must agree.
+          for file in Cargo.toml crates/rustyrar-native/Cargo.toml; do
+            version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$file" | head -n 1)"
+            if [[ "v$version" != "$TAG" ]]; then
+              echo "::error::$file has version $version, the tag is $TAG"
+              exit 1
+            fi
+          done
+
+  verify:
+    needs: check-version
+    uses: ./.github/workflows/rar-ci.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
+
   build-windows:
+    needs: verify
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
@@ -48,10 +80,10 @@ jobs:
           echo "version=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Build rustyrar-cli
-        run: cargo build --release -p rustyrar-cli
+        run: cargo build --locked --release -p rustyrar-cli
 
       - name: Build rustyrar-native
-        run: cargo build --release --manifest-path crates/rustyrar-native/Cargo.toml
+        run: cargo build --locked --release --manifest-path crates/rustyrar-native/Cargo.toml
 
       - name: Stage binaries for NSIS
         shell: pwsh
@@ -77,17 +109,18 @@ jobs:
           makensis "/DAPP_VERSION=$ver" "/DOUT_FILE=..\target\release\RustyRAR-v$ver-windows-x64-setup.exe" "scripts\installer.nsi"
 
       - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-installer
           path: target/release/RustyRAR-v${{ steps.version.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
 
   build-macos:
+    needs: verify
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
@@ -134,17 +167,24 @@ jobs:
           rm -rf "$STAGING"
 
       - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
           path: target/release/RustyRAR-v${{ steps.version.outputs.version }}-macos-${{ steps.version.outputs.arch }}.dmg
           if-no-files-found: error
 
   release:
+    # Both platforms must succeed. A release with a missing installer breaks the updater.
     needs: [build-windows, build-macos]
-    if: always() && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -169,11 +209,19 @@ jobs:
             echo "name=v${VER}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Extract release notes
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          awk -v head="## ${TAG#v}" '$0 == head || index($0, head " ") == 1 {on=1; next} on && /^## / {exit} on' CHANGELOG.md > notes.md
+          cat notes.md
+
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           name: RustyRAR ${{ steps.tag.outputs.name }}
+          body_path: notes.md
           generate_release_notes: true
           files: dist/*
           make_latest: true

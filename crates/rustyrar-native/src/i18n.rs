@@ -86,23 +86,20 @@ impl Language {
     /// Best guess from the operating system, else English.
     pub fn detect() -> Self {
         #[cfg(windows)]
-        if let Some(code) = windows_ui_language() {
-            if let Some(l) = Self::from_code(code) {
+        if let Some(code) = windows_ui_language()
+            && let Some(l) = Self::from_code(code) {
                 return l;
             }
-        }
         #[cfg(target_os = "macos")]
         if let Some(l) = macos_ui_language() {
             return l;
         }
         for var in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
-            if let Ok(v) = std::env::var(var) {
-                if let Some(base) = v.split(['.', '@']).next() {
-                    if let Some(l) = Self::from_code(base) {
+            if let Ok(v) = std::env::var(var)
+                && let Some(base) = v.split(['.', '@']).next()
+                    && let Some(l) = Self::from_code(base) {
                         return l;
                     }
-                }
-            }
         }
         Language::En
     }
@@ -166,7 +163,7 @@ fn windows_ui_language() -> Option<&'static str> {
 }
 
 /// Translate one UI string. Unknown keys and English return the key itself.
-pub fn tr<'a>(lang: Language, key: &'a str) -> &'a str {
+pub fn tr(lang: Language, key: &str) -> &str {
     if lang == Language::En {
         return key;
     }

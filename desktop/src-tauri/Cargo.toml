@@ -26,4 +26,4 @@ tokio.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
+winreg = "0.56"
