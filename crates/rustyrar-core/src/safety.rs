@@ -123,6 +123,7 @@ pub enum ConflictPolicy {
 pub(crate) struct EntryMeta {
     pub(crate) modified: Option<SystemTime>,
     /// Unix permission bits. Ignored on other systems.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) mode: Option<u32>,
 }
 
